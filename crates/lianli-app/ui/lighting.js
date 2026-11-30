@@ -585,6 +585,28 @@ function tile(label, on, onClick, disabled, extra) {
   return b;
 }
 
+/// The colors the rest of the device's group are showing, most common first, so a new effect
+/// picked for one device matches its group rather than starting from the effect's defaults.
+/// Null for a group or All Devices, or a device on its own.
+function groupColors() {
+  const t = drawer.target;
+  if (!last || !t || t.type !== "dev") return null;
+  const g = last.groups.find((x) => x.members.includes(t.id));
+  if (!g) return null;
+  const counts = new Map();
+  for (const l of last.lights) {
+    if (l.id === t.id || !g.members.includes(l.id)) continue;
+    const e = l.effect || l.outer_effect;
+    const colors = e && e.colors && e.colors.length ? e.colors : e ? null : [l.color];
+    if (!colors || RAINBOW_KINDS.includes(e && e.kind)) continue;
+    const key = JSON.stringify(colors);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  let best = null;
+  for (const [key, n] of counts) if (!best || n > best[1]) best = [key, n];
+  return best ? JSON.parse(best[0]).map(rgbToHex) : null;
+}
+
 function renderTiles() {
   const tiles = $("#d-tiles");
   const category = drawer.category;
@@ -611,7 +633,9 @@ function renderTiles() {
         drawer.mode = null;
         drawer.custom = null;
         const info = kindInfo(id);
-        if (info.defaults) drawer.colors = info.defaults.slice();
+        const matched = groupColors();
+        if (matched) drawer.colors = matched;
+        else if (info.defaults) drawer.colors = info.defaults.slice();
         renderDrawer();
       })
     );
@@ -621,6 +645,8 @@ function renderTiles() {
         drawer.kind = "lianli";
         drawer.mode = m.mode;
         drawer.custom = null;
+        const matched = groupColors();
+        if (matched) drawer.colors = matched;
         renderDrawer();
       }, lianliUnavailable(m), "Lian Li")
     ));
