@@ -74,7 +74,7 @@ async function showDesktop() {
 
 $("#oled-monitor-go").addEventListener("click", async () => {
   if (oled.monitor) {
-    await call("stop_oled", {}, "Desktop no longer shown on the OLED");
+    await call("stop_desktop_on_oled", {}, "Desktop taken off the OLED");
     refresh();
   } else {
     showDesktop();

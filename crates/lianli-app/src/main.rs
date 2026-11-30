@@ -1030,6 +1030,11 @@ fn show_desktop_on_oled(
 }
 
 #[tauri::command(async)]
+fn stop_desktop_on_oled(state: State<'_, AppState>) {
+    state.engine.stop_desktop();
+}
+
+#[tauri::command(async)]
 fn stop_oled(state: State<'_, AppState>) {
     state.engine.stop_oled();
 }
@@ -1934,6 +1939,7 @@ fn main() {
             setup_aio_monitor,
             remove_aio_monitor,
             show_desktop_on_oled,
+            stop_desktop_on_oled,
             set_autostart,
             check_update,
             set_update_channel,

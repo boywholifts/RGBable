@@ -1430,8 +1430,14 @@ impl Engine {
                 .oled
                 .as_ref()
                 .map_or_else(default_fit, |o| o.fit.clone());
+            // what was playing is kept, to go back to when the desktop is taken off
+            let previous = config
+                .oled
+                .as_ref()
+                .map(|o| o.file.clone())
+                .unwrap_or_default();
             config.oled = Some(OledConfig {
-                file: PathBuf::new(),
+                file: previous,
                 fps: fps.clamp(1, 60),
                 fit,
                 monitor: Some(monitor),
@@ -1439,6 +1445,27 @@ impl Engine {
         }
         self.save_config();
         self.restart_oled();
+    }
+
+    /// Takes the desktop off the OLED (the virtual monitor goes off) and goes back to what
+    /// was playing before, if anything.
+    pub fn stop_desktop(self: &Arc<Self>) {
+        let previous = {
+            let mut config = self.config.lock();
+            match config.oled.as_mut() {
+                Some(oled) if oled.monitor.is_some() && !oled.file.as_os_str().is_empty() => {
+                    oled.monitor = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if previous {
+            self.save_config();
+            self.restart_oled();
+        } else {
+            self.stop_oled();
+        }
     }
 
     fn restart_oled(self: &Arc<Self>) {
