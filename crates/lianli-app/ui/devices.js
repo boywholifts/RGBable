@@ -202,7 +202,7 @@ function bulkActions(ids, name) {
   const allIn = lights.every((l) => l.sync);
   const allShown = lights.every((l) => !l.hidden);
   return [
-    settingRow("In All Devices", allIn ? "All of them are" : "Not all of them are", el("button", { class: "btn mini", onclick: () => devCall(ids, "set_sync", { sync: !allIn }, allIn ? `${name}: out of All Devices` : `${name}: in All Devices`) }, allIn ? "Take all out" : "Put all in")),
+    settingRow("Include in All Devices", allIn ? "All of them are" : "Not all of them are", el("button", { class: "btn mini", onclick: () => devCall(ids, "set_sync", { sync: !allIn }, allIn ? `${name}: out of All Devices` : `${name}: in All Devices`) }, allIn ? "Take all out" : "Put all in")),
     settingRow("On the Lighting page", allShown ? "All of them are shown" : "Some are hidden", el("button", { class: "btn mini", onclick: () => devCall(ids, "set_hidden", { hidden: allShown }, allShown ? `${name}: hidden from Lighting` : `${name}: shown on Lighting`) }, allShown ? "Hide all" : "Show all")),
     settingRow("Color temperature", "One white balance for all of them", el("button", { class: "btn mini", onclick: () => bulkWarmthDialog(ids, name) }, "Set…")),
   ];
@@ -334,7 +334,7 @@ function drawDevPanel() {
       el("div", {}, [el("div", {}, "Name"), renamed ? el("div", { class: "muted small" }, `Its own name: ${l.default_name}`) : null].filter(Boolean)),
       nameField,
     ]),
-    settingRow("In All Devices", "When off, changing All Devices leaves it alone", toggle(l.sync, (on) => call("set_sync", { id: l.id, sync: on }).then(rerender))),
+    settingRow("Include in All Devices", "When off, changing All Devices leaves it alone", toggle(l.sync, (on) => call("set_sync", { id: l.id, sync: on }).then(rerender))),
     settingRow("On the Lighting page", "Hidden devices keep their lighting but aren't listed there", toggle(!l.hidden, (on) => call("set_hidden", { id: l.id, hidden: !on }).then(rerender))),
     el("div", { class: "dev-setting column" }, [
       el("div", {}, [el("div", {}, "Color temperature"), el("div", { class: "muted small" }, "For a device that looks warmer or cooler than the rest")]),

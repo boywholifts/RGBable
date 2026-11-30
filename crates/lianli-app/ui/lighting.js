@@ -920,7 +920,7 @@ function renderDrawer() {
   if (c.hint) notes.push(c.hint);
   if (drawer.laneMode) notes.push("Only the selected lanes change, and the panel stays open for the next ones. Whole puts one effect back on the entire Strimer.");
   if (drawer.side !== "both") notes.push(`Only the ${drawer.side} ring of SL Flex fans changes; other devices get the whole effect.`);
-  if (drawer.target && drawer.target.type === "all") notes.push("Devices with In All Devices turned off (on the Devices page) are left alone.");
+  if (drawer.target && drawer.target.type === "all") notes.push("Devices with Include in All Devices turned off (on the Devices page) are left alone.");
   $("#d-note").textContent = notes.join(" ");
   const picked = drawer.picked.length;
   $("#d-apply").textContent = !drawer.laneMode ? "Apply" : picked === 1 ? `Apply to lane ${laneName(drawer.picked[0])}` : `Apply to ${picked} lanes`;
