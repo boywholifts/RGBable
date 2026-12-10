@@ -296,21 +296,61 @@ pub fn load_config(path: &Path) -> Config {
     config
 }
 
-fn read_config(path: &Path) -> Config {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Config::default();
-    };
+/// The copy kept from the last good save, for when the settings file is lost (a power cut
+/// while it was being written leaves it empty).
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension("json.bak")
+}
+
+fn parse_config(path: &Path) -> Option<Result<Config, serde_json::Error>> {
+    let text = std::fs::read_to_string(path).ok()?;
     // Windows PowerShell writes UTF-8 with a byte-order mark; serde_json rejects it.
-    match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
-        Ok(config) => config,
-        Err(e) => {
-            error!(
-                "{} is not valid, starting with defaults: {e}",
-                path.display()
-            );
-            Config::default()
+    Some(serde_json::from_str(text.trim_start_matches('\u{feff}')))
+}
+
+fn read_config(path: &Path) -> Config {
+    match parse_config(path) {
+        Some(Ok(config)) => config,
+        found => {
+            if let Some(Err(e)) = &found {
+                error!("{} is not valid: {e}", path.display());
+                // kept, not overwritten, in case it can be mended by hand
+                let broken = path.with_extension("json.broken");
+                if let Err(e) = std::fs::copy(path, &broken) {
+                    warn!("keeping {}: {e}", broken.display());
+                }
+            }
+            let backup = backup_path(path);
+            match parse_config(&backup) {
+                Some(Ok(config)) => {
+                    warn!("using the last good settings, {}", backup.display());
+                    config
+                }
+                _ => {
+                    if found.is_some() {
+                        error!("no usable backup either; starting with defaults");
+                    }
+                    Config::default()
+                }
+            }
         }
     }
+}
+
+/// Writes the settings so a power cut can't leave them empty: to a temporary file, flushed
+/// to disk, then swapped in. The file being replaced is kept as the backup first.
+fn write_config_safely(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let temp = path.with_extension("json.tmp");
+    {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    if parse_config(path).is_some_and(|parsed| parsed.is_ok()) {
+        let _ = std::fs::copy(path, backup_path(path));
+    }
+    std::fs::rename(&temp, path)
 }
 
 // ------------------------------------------------------------------ public view types
@@ -475,7 +515,7 @@ impl Engine {
         let config = self.config.lock().clone();
         match serde_json::to_string_pretty(&config) {
             Ok(text) => {
-                if let Err(e) = std::fs::write(&self.config_path, text) {
+                if let Err(e) = write_config_safely(&self.config_path, &text) {
                     warn!("saving {}: {e}", self.config_path.display());
                 }
             }
@@ -2534,6 +2574,26 @@ fn prepare_lighting(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settings_survive_a_save_cut_short() {
+        let dir = std::env::temp_dir().join(format!("rgbable-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut config = Config {
+            setup_done: true,
+            ..Default::default()
+        };
+        write_config_safely(&path, &serde_json::to_string(&config).unwrap()).unwrap();
+        config.start_with_windows = true;
+        write_config_safely(&path, &serde_json::to_string(&config).unwrap()).unwrap();
+        // a power cut mid-write leaves the file empty or full of zeros
+        std::fs::write(&path, [0u8; 64]).unwrap();
+        let read = read_config(&path);
+        assert!(read.setup_done, "the backup was used");
+        assert!(dir.join("config.json.broken").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn loaded(json: &str) -> Config {
