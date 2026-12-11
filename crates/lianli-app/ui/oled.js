@@ -380,12 +380,13 @@ $("#oled-gpu").addEventListener("change", (e) =>
 
 // ---------------------------------------------------------------- screen position
 
-const screenPos = { position: null, moving: false };
+// position: where the screen is; target: where it was last asked to go. Moves made while
+// one is under way just change the target, and the screen goes on to it afterwards.
+const screenPos = { position: null, target: null, moving: false, calibrating: false };
 
 function renderScreenPosition() {
-  const p = screenPos.position;
-  const ready = !!p && !screenPos.moving;
-  $(".pos-rows").classList.toggle("disabled", !ready);
+  const p = screenPos.target || screenPos.position;
+  $(".pos-rows").classList.toggle("disabled", !screenPos.position || screenPos.calibrating);
   $("#pos-calibrate").disabled = screenPos.moving;
   if (p) {
     $("#lift").value = String(p.lift_mm);
@@ -393,54 +394,83 @@ function renderScreenPosition() {
   }
   $("#lift-value").textContent = `${$("#lift").value > 0 ? "+" : ""}${$("#lift").value} mm`;
   $("#tilt-value").textContent = `${$("#tilt").value}°`;
-  $("#pos-note").textContent = screenPos.moving
-    ? "Moving…"
-    : p
-      ? "Raise, lower and tilt the screen with its motors."
-      : "Run Position calibration once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
+  $("#pos-note").textContent = screenPos.calibrating
+    ? "Calibrating…"
+    : screenPos.moving
+      ? "Moving…"
+      : screenPos.position
+        ? "Raise, lower and tilt the screen with its motors."
+        : "Run Position calibration once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
 }
 
 async function loadScreenPosition() {
   try {
     const s = await invoke("screen_position");
     $("#oled-position-card").hidden = !s.connected;
-    screenPos.position = s.position;
+    if (!screenPos.moving) screenPos.position = s.position;
   } catch {
     $("#oled-position-card").hidden = true;
   }
   renderScreenPosition();
 }
 
-async function moveScreen(work, done) {
+const samePosition = (a, b) => a && b && a.lift_mm === b.lift_mm && a.tilt_deg === b.tilt_deg;
+
+async function followTarget() {
   if (screenPos.moving) return;
   screenPos.moving = true;
   renderScreenPosition();
   try {
-    screenPos.position = await call(work[0], work[1], done);
+    while (screenPos.target && !samePosition(screenPos.target, screenPos.position)) {
+      const goal = screenPos.target;
+      screenPos.position = await call("move_screen", { liftMm: goal.lift_mm, tiltDeg: goal.tilt_deg });
+    }
   } catch {
+    screenPos.target = null;
+    screenPos.moving = false;
     await loadScreenPosition();
   } finally {
+    screenPos.target = null;
     screenPos.moving = false;
     renderScreenPosition();
   }
 }
 
 function moveTo(liftMm, tiltDeg) {
-  const lift = Math.max(-10, Math.min(8, liftMm));
-  const tilt = Math.max(0, Math.min(45, tiltDeg));
-  const p = screenPos.position;
-  if (!p || (p.lift_mm === lift && p.tilt_deg === tilt)) return renderScreenPosition();
-  moveScreen(["move_screen", { liftMm: lift, tiltDeg: tilt }]);
+  if (!screenPos.position) return;
+  screenPos.target = {
+    lift_mm: Math.max(-10, Math.min(8, liftMm)),
+    tilt_deg: Math.max(0, Math.min(45, tiltDeg)),
+  };
+  renderScreenPosition();
+  followTarget();
 }
 
-$("#pos-calibrate").addEventListener("click", () => moveScreen(["calibrate_screen_position", {}], "Screen calibrated at 0 mm and 0°"));
-$("#lift").addEventListener("input", renderScreenPosition);
-$("#tilt").addEventListener("input", renderScreenPosition);
-$("#lift").addEventListener("change", () => moveTo(Number($("#lift").value), screenPos.position.tilt_deg));
-$("#tilt").addEventListener("change", () => moveTo(screenPos.position.lift_mm, Number($("#tilt").value)));
-$("#lift-up").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm + 2, screenPos.position.tilt_deg));
-$("#lift-down").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm - 2, screenPos.position.tilt_deg));
-$("#tilt-up").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm, screenPos.position.tilt_deg + 5));
-$("#tilt-down").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm, screenPos.position.tilt_deg - 5));
+const aimed = () => screenPos.target || screenPos.position;
+
+$("#pos-calibrate").addEventListener("click", async () => {
+  if (screenPos.moving) return;
+  screenPos.moving = screenPos.calibrating = true;
+  renderScreenPosition();
+  try {
+    screenPos.position = await call("calibrate_screen_position", {}, "Screen calibrated at 0 mm and 0°");
+  } catch {
+  } finally {
+    screenPos.moving = screenPos.calibrating = false;
+    renderScreenPosition();
+  }
+});
+$("#lift").addEventListener("input", () => {
+  $("#lift-value").textContent = `${$("#lift").value > 0 ? "+" : ""}${$("#lift").value} mm`;
+});
+$("#tilt").addEventListener("input", () => {
+  $("#tilt-value").textContent = `${$("#tilt").value}°`;
+});
+$("#lift").addEventListener("change", () => aimed() && moveTo(Number($("#lift").value), aimed().tilt_deg));
+$("#tilt").addEventListener("change", () => aimed() && moveTo(aimed().lift_mm, Number($("#tilt").value)));
+$("#lift-up").addEventListener("click", () => aimed() && moveTo(aimed().lift_mm + 2, aimed().tilt_deg));
+$("#lift-down").addEventListener("click", () => aimed() && moveTo(aimed().lift_mm - 2, aimed().tilt_deg));
+$("#tilt-up").addEventListener("click", () => aimed() && moveTo(aimed().lift_mm, aimed().tilt_deg + 5));
+$("#tilt-down").addEventListener("click", () => aimed() && moveTo(aimed().lift_mm, aimed().tilt_deg - 5));
 document.querySelector('.nav[data-page="oled"]').addEventListener("click", loadScreenPosition);
 loadScreenPosition();

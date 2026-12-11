@@ -25,7 +25,7 @@ pub const LIFT_RANGE_MM: (i8, i8) = (-10, 8);
 pub const TILT_RANGE_DEG: (u8, u8) = (0, 45);
 const SPEED_MOVE: u8 = 1;
 const SPEED_CALIBRATE: u8 = 2;
-const RETRY_EVERY: Duration = Duration::from_secs(2);
+const RETRY_EVERY: Duration = Duration::from_millis(500);
 const GIVE_UP_AFTER: Duration = Duration::from_secs(40);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +41,7 @@ fn lift_steps(mm: i8) -> i32 {
     i32::from(mm) * LIFT_STEPS_FOR_8_MM / 8
 }
 
-/// Sends one move, again every 2 s while the MCU says a motor is still moving.
+/// Sends one move, again every half second while the MCU says a motor is still moving.
 fn send(engine: &Engine, motor: u8, dir: u8, steps: u32, speed: u8) -> Result<()> {
     if steps == 0 {
         return Ok(());
