@@ -371,6 +371,7 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         set_warmth [state] { warmth: i8 } val;
         set_clean_transitions [state] { enabled: bool } val;
         set_lock_loops [state] { enabled: bool } val;
+        set_gpu_encode [state] { enabled: bool } val;
         set_fan_mode [state] { id: String, mode: crate::fans::FanMode } val;
         set_all_fan_modes [state] { mode: crate::fans::FanMode } val;
         set_pump_mode [state] { mode: crate::fans::PumpMode } val;

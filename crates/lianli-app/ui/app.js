@@ -338,6 +338,7 @@ async function refresh() {
     $("#warmth").value = String(o.warmth || 0);
     $("#clean-transitions").checked = o.clean_transitions;
     $("#lock-loops").checked = !!o.lock_loops;
+    $("#oled-gpu").checked = !!o.gpu_encode;
     $("#warmth-value").textContent = warmthLabel(o.warmth || 0);
     $("#data-dir").textContent = o.data_dir;
     $("#update-channel").value = o.update_channel;

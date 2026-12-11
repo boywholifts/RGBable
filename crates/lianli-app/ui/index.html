@@ -206,6 +206,7 @@
             <button class="btn mini" id="oled-match-now" title="Take the colors from the video now">Match now</button>
           </div>
           <div class="muted small" id="oled-match-status"></div>
+          <label class="check" title="With widgets or the desktop on the screen, ffmpeg re-encodes the video all the time. This moves that work from the CPU to the NVIDIA card's video encoder. If the screen stays black, turn it off."><input type="checkbox" id="oled-gpu" /> Encode on the graphics card (NVIDIA)</label>
           <p class="muted small">Shown landscape at 2288 × 1080. Fill crops the edges; Fit adds black bars. Each video is prepared for the screen once (it starts while you preview it), then plays straight away.</p>
         </div>
       </div>

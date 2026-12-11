@@ -104,6 +104,9 @@ pub struct Config {
     /// Fit every Lian Li effect's loop to the fans' loop of it (render::LOCK_LOOPS).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lock_loops: bool,
+    /// The screen's live video (widgets, the desktop) encoded on an NVIDIA card's NVENC.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gpu_encode: bool,
     /// Per-device fan modes from before profiles; moved into a profile on load.
     #[serde(default, skip_serializing)]
     fans: BTreeMap<String, FanMode>,
@@ -1514,6 +1517,13 @@ impl Engine {
         }
     }
 
+    /// Starts the screen's stream again, as after a change to how it's encoded.
+    pub fn replay_oled(self: &Arc<Self>) {
+        if self.config.lock().oled.is_some() {
+            self.restart_oled();
+        }
+    }
+
     fn restart_oled(self: &Arc<Self>) {
         let Some(oled) = self.config().oled else {
             return;
@@ -2004,7 +2014,8 @@ impl Engine {
         use lianli_devices::winusb::lcd::WinUsbLcdDevice;
         while !stop.load(Ordering::Acquire) {
             *self.oled_state.write() = "Playing".into();
-            let result = live_ffmpeg(oled, modules).and_then(|mut ffmpeg| {
+            let gpu = self.config.lock().gpu_encode;
+            let result = live_ffmpeg(oled, modules, gpu).and_then(|mut ffmpeg| {
                 let overlay_in = ffmpeg.stdin.take().context("ffmpeg's input")?;
                 let mut video_out = ffmpeg.stdout.take().context("ffmpeg's output")?;
                 let streamed = thread::scope(|scope| {
@@ -2024,6 +2035,7 @@ impl Engine {
                     let errors = String::from_utf8_lossy(&output.stderr);
                     if !errors.trim().is_empty() && !stop.load(Ordering::Acquire) {
                         warn!("ffmpeg (screen widgets): {}", errors.trim());
+                        note_encoder_errors(gpu, &errors);
                     }
                 }
                 streamed
@@ -2085,6 +2097,7 @@ impl Engine {
         use lianli_devices::winusb::lcd::WinUsbLcdDevice;
         while !stop.load(Ordering::Acquire) {
             *self.oled_state.write() = "Starting the monitor".into();
+            let gpu = self.config.lock().gpu_encode;
             let result = (|| -> Result<()> {
                 crate::aio_monitor::set_orientation(monitor.portrait)?;
                 crate::aio_monitor::switch(true)?;
@@ -2092,7 +2105,7 @@ impl Engine {
                     crate::aio_monitor::display().context("the virtual monitor went away")?;
                 let output = crate::aio_monitor::capture_output((w, h))
                     .context("couldn't find the virtual monitor to copy it")?;
-                let mut ffmpeg = desktop_ffmpeg(output, (w, h), monitor, oled.fps)?;
+                let mut ffmpeg = desktop_ffmpeg(output, (w, h), monitor, oled.fps, gpu)?;
                 let mut video_out = ffmpeg.stdout.take().context("ffmpeg's output")?;
                 *self.oled_state.write() = "Showing the desktop".into();
                 let streamed = find_wired(0x1CBE, 0xA068)
@@ -2105,6 +2118,7 @@ impl Engine {
                     let errors = String::from_utf8_lossy(&output.stderr);
                     if !errors.trim().is_empty() && !stop.load(Ordering::Acquire) {
                         warn!("ffmpeg (desktop): {}", errors.trim());
+                        note_encoder_errors(gpu, &errors);
                     }
                 }
                 streamed
@@ -2159,7 +2173,11 @@ fn sleep_unless_stopped(duration: Duration, stop: &AtomicBool) {
     }
 }
 
-fn live_ffmpeg(oled: &OledConfig, modules: &[OledModule]) -> Result<std::process::Child> {
+fn live_ffmpeg(
+    oled: &OledConfig,
+    modules: &[OledModule],
+    gpu: bool,
+) -> Result<std::process::Child> {
     anyhow::ensure!(
         oled.file.is_file(),
         "{} does not exist",
@@ -2211,22 +2229,8 @@ fn live_ffmpeg(oled: &OledConfig, modules: &[OledModule]) -> Result<std::process
                  [video][readouts]overlay=format=auto:repeatlast=1"
             ),
         ])
-        .args([
-            "-r",
-            &fps.to_string(),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-        ])
-        .args([
-            "-x264opts",
-            "bframes=0",
-            "-threads",
-            "4",
-            "-pix_fmt",
-            "yuv420p",
-        ])
+        .args(["-r", &fps.to_string()])
+        .args(h264_encoder(gpu, fps))
         .args(["-color_range", "pc", "-an", "-f", "h264", "-"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -2238,6 +2242,65 @@ fn live_ffmpeg(oled: &OledConfig, modules: &[OledModule]) -> Result<std::process
         .context("running ffmpeg (install it with: winget install Gyan.FFmpeg)")
 }
 
+/// Set when NVENC couldn't start (no NVIDIA card, an old driver or ffmpeg), so the screen
+/// goes on with the CPU until GPU encoding is switched off and on again.
+pub static NVENC_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// The H.264 encoder settings for the screen's live stream: NVENC when asked for and
+/// working, otherwise x264 as before. Both without B-frames, which the panel can't play.
+fn h264_encoder(gpu: bool, fps: u32) -> Vec<String> {
+    let args: &[&str] = if gpu && !NVENC_FAILED.load(Ordering::Relaxed) {
+        &[
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p1",
+            "-tune",
+            "ull",
+            "-bf",
+            "0",
+            "-rc",
+            "vbr",
+            "-cq",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    } else {
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-x264opts",
+            "bframes=0",
+            "-threads",
+            "4",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    };
+    let mut args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    if gpu {
+        args.extend(["-g".to_string(), (fps * 2).to_string()]);
+    }
+    args
+}
+
+/// Falls back to the CPU when ffmpeg says NVENC can't be used.
+fn note_encoder_errors(gpu: bool, errors: &str) {
+    let lower = errors.to_ascii_lowercase();
+    if gpu
+        && (lower.contains("nvenc") || lower.contains("nvcuda") || lower.contains("cuda"))
+        && !NVENC_FAILED.swap(true, Ordering::Relaxed)
+    {
+        warn!(
+            "GPU encoding isn't available, using the CPU: {}",
+            errors.trim()
+        );
+    }
+}
+
 /// ffmpeg copying Desktop Duplication output `output` (`size`) to H.264 for the OLED, whose
 /// stream is the panel's own way up, 1080 × 2288.
 fn desktop_ffmpeg(
@@ -2245,6 +2308,7 @@ fn desktop_ffmpeg(
     size: (u32, u32),
     monitor: OledMonitor,
     fps: u32,
+    gpu: bool,
 ) -> Result<std::process::Child> {
     let fps = fps.clamp(1, 60);
     let landscape = size.0 > size.1;
@@ -2265,23 +2329,9 @@ fn desktop_ffmpeg(
             &format!("{turn}scale=1080:2288,format=yuv420p"),
             "-r",
             &fps.to_string(),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-x264opts",
-            "bframes=0",
-            "-threads",
-            "4",
-            "-pix_fmt",
-            "yuv420p",
-            "-color_range",
-            "pc",
-            "-an",
-            "-f",
-            "h264",
-            "-",
         ])
+        .args(h264_encoder(gpu, fps))
+        .args(["-color_range", "pc", "-an", "-f", "h264", "-"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());

@@ -373,3 +373,7 @@ function showMatchStatus(text) {
     return chip;
   }));
 }
+
+$("#oled-gpu").addEventListener("change", (e) =>
+  call("set_gpu_encode", { enabled: e.target.checked }, e.target.checked ? "Encoding on the graphics card" : "Encoding on the CPU")
+);

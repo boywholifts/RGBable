@@ -69,6 +69,7 @@ struct Overview {
     warmth: i8,
     clean_transitions: bool,
     lock_loops: bool,
+    gpu_encode: bool,
     fan_profiles: Vec<String>,
     fan_profile: usize,
     lighting_profiles: Vec<LightingProfileView>,
@@ -118,6 +119,7 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         warmth: config.warmth,
         clean_transitions: !config.instant_changes,
         lock_loops: config.lock_loops,
+        gpu_encode: config.gpu_encode,
         fan_profiles: config.fan_profiles.iter().map(|p| p.name.clone()).collect(),
         fan_profile: config.fan_profile,
         lighting_profiles: config
@@ -1078,6 +1080,13 @@ fn new_phone_key(app: AppHandle) -> remote::PhoneStatus {
 }
 
 #[tauri::command(async)]
+fn set_gpu_encode(state: State<'_, AppState>, enabled: bool) {
+    state.engine.update_config(|c| c.gpu_encode = enabled);
+    engine::NVENC_FAILED.store(false, std::sync::atomic::Ordering::Relaxed);
+    state.engine.replay_oled();
+}
+
+#[tauri::command(async)]
 fn set_lock_loops(state: State<'_, AppState>, enabled: bool) {
     state.engine.update_config(|c| c.lock_loops = enabled);
     render::LOCK_LOOPS.store(enabled, std::sync::atomic::Ordering::Relaxed);
@@ -1941,6 +1950,7 @@ fn main() {
             delete_fan_profile,
             set_clean_transitions,
             set_lock_loops,
+            set_gpu_encode,
             phone_control_status,
             set_phone_control,
             new_phone_key,
