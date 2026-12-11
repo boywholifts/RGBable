@@ -19,6 +19,7 @@ mod openrgb_host;
 mod palette;
 mod remote;
 mod render;
+mod screen_position;
 mod script;
 mod standby;
 mod system_load;
@@ -1086,6 +1087,40 @@ fn set_gpu_encode(state: State<'_, AppState>, enabled: bool) {
     state.engine.replay_oled();
 }
 
+#[derive(serde::Serialize)]
+struct ScreenPositionView {
+    connected: bool,
+    position: Option<screen_position::Position>,
+}
+
+#[tauri::command(async)]
+fn screen_position(state: State<'_, AppState>) -> ScreenPositionView {
+    ScreenPositionView {
+        connected: state.engine.ring_controller().is_some(),
+        position: state.engine.config().oled_position,
+    }
+}
+
+#[tauri::command(async)]
+fn calibrate_screen_position(
+    state: State<'_, AppState>,
+) -> Result<screen_position::Position, String> {
+    screen_position::calibrate(&state.engine).map_err(err)
+}
+
+#[tauri::command(async)]
+fn move_screen(
+    state: State<'_, AppState>,
+    lift_mm: i8,
+    tilt_deg: u8,
+) -> Result<screen_position::Position, String> {
+    screen_position::move_to(
+        &state.engine,
+        screen_position::Position { lift_mm, tilt_deg },
+    )
+    .map_err(err)
+}
+
 #[tauri::command(async)]
 fn set_lock_loops(state: State<'_, AppState>, enabled: bool) {
     state.engine.update_config(|c| c.lock_loops = enabled);
@@ -1950,6 +1985,9 @@ fn main() {
             delete_fan_profile,
             set_clean_transitions,
             set_lock_loops,
+            screen_position,
+            calibrate_screen_position,
+            move_screen,
             set_gpu_encode,
             phone_control_status,
             set_phone_control,

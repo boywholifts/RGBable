@@ -269,6 +269,29 @@ impl Hs2OledLedController {
         Ok(())
     }
 
+    /// SetMotor that reports whether the MCU took the move. While a motor is still moving
+    /// the MCU answers byte 1 = 2 and drops the command; L-Connect sends it again every 2 s
+    /// until it answers 0.
+    pub fn try_motor(&self, motor_index: u8, dir: u8, step: u32, speed: u8) -> Result<bool> {
+        let tx = [
+            CMD_SET_MOTOR,
+            motor_index,
+            dir,
+            (step >> 24) as u8,
+            (step >> 16) as u8,
+            (step >> 8) as u8,
+            step as u8,
+            speed,
+        ];
+        let rx = self.send_and_read(&tx)?;
+        anyhow::ensure!(rx[0] == CMD_SET_MOTOR, "HS2 OLED: no reply to SetMotor");
+        debug!(
+            "HS2 OLED: SetMotor idx={motor_index} dir={dir} step={step} speed={speed} -> {}",
+            rx[1]
+        );
+        Ok(rx[1] == 0)
+    }
+
     /// StopMotor (0x51).
     pub fn stop_motor(&self, motor_index: u8) -> Result<()> {
         let tx = [CMD_STOP_MOTOR, motor_index, 0, 0, 0, 0, 0, 0];

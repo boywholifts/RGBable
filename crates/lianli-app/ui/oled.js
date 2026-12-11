@@ -377,3 +377,70 @@ function showMatchStatus(text) {
 $("#oled-gpu").addEventListener("change", (e) =>
   call("set_gpu_encode", { enabled: e.target.checked }, e.target.checked ? "Encoding on the graphics card" : "Encoding on the CPU")
 );
+
+// ---------------------------------------------------------------- screen position
+
+const screenPos = { position: null, moving: false };
+
+function renderScreenPosition() {
+  const p = screenPos.position;
+  const ready = !!p && !screenPos.moving;
+  $(".pos-rows").classList.toggle("disabled", !ready);
+  $("#pos-calibrate").disabled = screenPos.moving;
+  if (p) {
+    $("#lift").value = String(p.lift_mm);
+    $("#tilt").value = String(p.tilt_deg);
+  }
+  $("#lift-value").textContent = `${$("#lift").value > 0 ? "+" : ""}${$("#lift").value} mm`;
+  $("#tilt-value").textContent = `${$("#tilt").value}°`;
+  $("#pos-note").textContent = screenPos.moving
+    ? "Moving…"
+    : p
+      ? "Raise, lower and tilt the screen with its motors."
+      : "Run Position calibration once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
+}
+
+async function loadScreenPosition() {
+  try {
+    const s = await invoke("screen_position");
+    $("#oled-position-card").hidden = !s.connected;
+    screenPos.position = s.position;
+  } catch {
+    $("#oled-position-card").hidden = true;
+  }
+  renderScreenPosition();
+}
+
+async function moveScreen(work, done) {
+  if (screenPos.moving) return;
+  screenPos.moving = true;
+  renderScreenPosition();
+  try {
+    screenPos.position = await call(work[0], work[1], done);
+  } catch {
+    await loadScreenPosition();
+  } finally {
+    screenPos.moving = false;
+    renderScreenPosition();
+  }
+}
+
+function moveTo(liftMm, tiltDeg) {
+  const lift = Math.max(-10, Math.min(8, liftMm));
+  const tilt = Math.max(0, Math.min(45, tiltDeg));
+  const p = screenPos.position;
+  if (!p || (p.lift_mm === lift && p.tilt_deg === tilt)) return renderScreenPosition();
+  moveScreen(["move_screen", { liftMm: lift, tiltDeg: tilt }]);
+}
+
+$("#pos-calibrate").addEventListener("click", () => moveScreen(["calibrate_screen_position", {}], "Screen calibrated at 0 mm and 0°"));
+$("#lift").addEventListener("input", renderScreenPosition);
+$("#tilt").addEventListener("input", renderScreenPosition);
+$("#lift").addEventListener("change", () => moveTo(Number($("#lift").value), screenPos.position.tilt_deg));
+$("#tilt").addEventListener("change", () => moveTo(screenPos.position.lift_mm, Number($("#tilt").value)));
+$("#lift-up").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm + 2, screenPos.position.tilt_deg));
+$("#lift-down").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm - 2, screenPos.position.tilt_deg));
+$("#tilt-up").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm, screenPos.position.tilt_deg + 5));
+$("#tilt-down").addEventListener("click", () => screenPos.position && moveTo(screenPos.position.lift_mm, screenPos.position.tilt_deg - 5));
+document.querySelector('.nav[data-page="oled"]').addEventListener("click", loadScreenPosition);
+loadScreenPosition();

@@ -211,6 +211,31 @@
         </div>
       </div>
 
+      <div class="card" id="oled-position-card" hidden>
+        <div class="readouts-head">
+          <div>
+            <h2>Screen position</h2>
+            <p class="muted small" id="pos-note">Raise, lower and tilt the screen with its motors.</p>
+          </div>
+          <button class="btn" id="pos-calibrate" title="Moves both motors to their ends and back to 0 mm and 0°, so RGBable knows where the screen is">Position calibration</button>
+        </div>
+        <div class="pos-rows">
+          <div class="pos-row">
+            <span class="pos-label">Height</span>
+            <button class="btn mini" id="lift-down" title="Lower 2 mm">▼</button>
+            <input type="range" id="lift" min="-10" max="8" step="2" value="0" />
+            <button class="btn mini" id="lift-up" title="Raise 2 mm">▲</button>
+            <span class="pos-value" id="lift-value">0 mm</span>
+          </div>
+          <div class="pos-row">
+            <span class="pos-label">Tilt</span>
+            <button class="btn mini" id="tilt-down" title="5° less">−</button>
+            <input type="range" id="tilt" min="0" max="45" step="5" value="0" />
+            <button class="btn mini" id="tilt-up" title="5° more">+</button>
+            <span class="pos-value" id="tilt-value">0°</span>
+          </div>
+        </div>
+      </div>
       <div class="card" id="oled-monitor-card">
         <div class="readouts-head">
           <div>

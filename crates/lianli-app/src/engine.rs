@@ -53,6 +53,10 @@ pub struct Config {
     pub oled_ring: Option<[u8; 3]>,
     #[serde(default)]
     pub oled: Option<OledConfig>,
+    /// Where the HydroShift II OLED's motors have put the screen (screen_position.rs); none
+    /// until RGBable has calibrated it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oled_position: Option<crate::screen_position::Position>,
     /// Widgets drawn over the screen videos, by video path; `SHARED_WIDGETS` for the rest.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub oled_modules: BTreeMap<String, Vec<OledModule>>,
@@ -1515,6 +1519,11 @@ impl Engine {
         } else {
             self.stop_oled();
         }
+    }
+
+    /// The HydroShift II OLED's LED MCU, which also drives the screen's motors.
+    pub fn ring_controller(&self) -> Option<Arc<Hs2OledLedController>> {
+        self.ring.read().clone()
     }
 
     /// Starts the screen's stream again, as after a change to how it's encoded.

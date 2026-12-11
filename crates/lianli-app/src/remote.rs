@@ -372,6 +372,9 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         set_clean_transitions [state] { enabled: bool } val;
         set_lock_loops [state] { enabled: bool } val;
         set_gpu_encode [state] { enabled: bool } val;
+        screen_position [state] {} val;
+        calibrate_screen_position [state] {} res;
+        move_screen [state] { lift_mm: i8, tilt_deg: u8 } res;
         set_fan_mode [state] { id: String, mode: crate::fans::FanMode } val;
         set_all_fan_modes [state] { mode: crate::fans::FanMode } val;
         set_pump_mode [state] { mode: crate::fans::PumpMode } val;
