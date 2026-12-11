@@ -2247,7 +2247,8 @@ fn live_ffmpeg(
 pub static NVENC_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// The H.264 encoder settings for the screen's live stream: NVENC when asked for and
-/// working, otherwise x264 as before. Both without B-frames, which the panel can't play.
+/// working, otherwise x264 as before. NVENC is held to what x264's ultrafast makes, which
+/// the panel decodes: constrained baseline (no B-frames, CAVLC) with one reference frame.
 fn h264_encoder(gpu: bool, fps: u32) -> Vec<String> {
     let args: &[&str] = if gpu && !NVENC_FAILED.load(Ordering::Relaxed) {
         &[
@@ -2259,6 +2260,12 @@ fn h264_encoder(gpu: bool, fps: u32) -> Vec<String> {
             "ull",
             "-bf",
             "0",
+            "-profile:v",
+            "baseline",
+            "-coder",
+            "cavlc",
+            "-refs",
+            "1",
             "-rc",
             "vbr",
             "-cq",
