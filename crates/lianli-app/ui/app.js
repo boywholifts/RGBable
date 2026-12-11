@@ -142,7 +142,7 @@ $("#restart-app").addEventListener("click", async () => {
 const startedAt = Date.now();
 let wizardOffered = false;
 function maybeStartWizard(o) {
-  if (wizardOffered || o.setup_done || o.status !== "Ready" || !o.lights.length) return;
+  if (REMOTE || wizardOffered || o.setup_done || o.status !== "Ready" || !o.lights.length) return;
   if (!o.openrgb.connected && Date.now() - startedAt < 30000) return;
   wizardOffered = true;
   openWizard();
@@ -161,6 +161,35 @@ $("#autostart").addEventListener("change", (e) =>
   call("set_autostart", { enabled: e.target.checked }, e.target.checked ? "RGBable will start with Windows" : "Autostart off")
 );
 $("#orgb-connect").addEventListener("click", reconnect);
+
+// ---------------------------------------------------------------- phone control
+
+function renderPhone(s) {
+  $("#phone-control").checked = s.enabled;
+  const paired = s.enabled && s.url && s.qr_svg;
+  $("#phone-pair").hidden = !paired;
+  if (paired) {
+    $("#phone-qr").innerHTML = s.qr_svg;
+    // shown without the key: the code carries it
+    $("#phone-url").textContent = s.url.split("#")[0];
+  }
+  $("#phone-error").hidden = !s.error;
+  $("#phone-error").textContent = s.error || "";
+}
+async function loadPhone() {
+  if (REMOTE) return;
+  try {
+    renderPhone(await invoke("phone_control_status"));
+  } catch {}
+}
+$("#phone-control").addEventListener("change", async (e) => {
+  renderPhone(await call("set_phone_control", { enabled: e.target.checked }, e.target.checked ? "Phone control on" : "Phone control off"));
+});
+$("#phone-new-key").addEventListener("click", async () => {
+  renderPhone(await call("new_phone_key", {}, "New code made: phones need to scan it again"));
+});
+document.querySelector('.nav[data-page="settings"]').addEventListener("click", loadPhone);
+loadPhone();
 
 // ---------------------------------------------------------------- OpenRGB setup
 
@@ -226,7 +255,7 @@ $("#os-managed").addEventListener("change", async (e) => {
   }
 });
 document.querySelector('.nav[data-page="settings"]').addEventListener("click", loadOpenRgbSetup);
-loadOpenRgbSetup();
+if (!REMOTE) loadOpenRgbSetup();
 
 // ---------------------------------------------------------------- updates
 

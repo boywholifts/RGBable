@@ -117,6 +117,12 @@ pub struct Config {
     /// from this on every start, since updates and Windows can remove it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_with_windows: Option<bool>,
+    /// Phone control (remote.rs): RGBable's interface served to phones on the home network.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone_control: bool,
+    /// The key paired phones send; a new key unpairs them all.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phone_key: String,
     /// The lighting profile last applied or saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lighting_profile: Option<String>,
@@ -2584,7 +2590,7 @@ mod tests {
             ..Default::default()
         };
         write_config_safely(&path, &serde_json::to_string(&config).unwrap()).unwrap();
-        config.start_with_windows = true;
+        config.start_with_windows = Some(true);
         write_config_safely(&path, &serde_json::to_string(&config).unwrap()).unwrap();
         // a power cut mid-write leaves the file empty or full of zeros
         std::fs::write(&path, [0u8; 64]).unwrap();

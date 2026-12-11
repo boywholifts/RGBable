@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0910" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="RGBable" />
+  <link rel="apple-touch-icon" href="logo.png" />
+  <link rel="manifest" href="manifest.json" />
   <title>RGBable</title>
   <link rel="stylesheet" href="app.css" />
 </head>
@@ -317,6 +323,24 @@
         </label>
         <p class="muted small warn-note" id="autostart-blocked" hidden>RGBable's logon task is disabled, so it won't start with Windows. Enable "RGBable at logon" in Task Scheduler.</p>
       </div>
+      <div class="card" id="phone-card">
+        <label class="toggle-row">
+          <div>
+            <div class="card-title">Phone control</div>
+            <div class="muted small">Change the lighting, cooling and screen from your phone's browser on the same home network. Only phones that scan this code can use it. Windows may ask once to let RGBable through its firewall: allow it on private networks.</div>
+          </div>
+          <input type="checkbox" class="toggle" id="phone-control" />
+        </label>
+        <div class="phone-pair" id="phone-pair" hidden>
+          <div class="phone-qr" id="phone-qr"></div>
+          <div class="phone-info">
+            <div class="muted small">Scan with your phone's camera, then use the browser's "Add to Home screen" to keep it as an app.</div>
+            <div class="phone-url" id="phone-url"></div>
+            <button class="btn mini" id="phone-new-key" title="Every phone has to scan the new code">New code (unpair phones)</button>
+          </div>
+        </div>
+        <p class="muted small warn-note" id="phone-error" hidden></p>
+      </div>
       <div class="card">
         <div class="card-title">When the PC starts</div>
         <p class="muted small">What your lights do from power-on until RGBable takes over after you sign in.</p>
@@ -517,6 +541,10 @@
   <datalist id="group-names"></datalist>
 
   <div id="toast"></div>
+  <div class="pair-note">
+    <h2>Pair this phone</h2>
+    <p class="muted">In RGBable on your PC, open Settings → Phone control and scan the code with this phone's camera.</p>
+  </div>
   <script src="core.js"></script>
   <script src="effects.js"></script>
   <script src="lighting.js"></script>

@@ -1,6 +1,9 @@
 // OLED page: a preview of the screen and a library of videos shared with OLEDable.
 
-const assetUrl = (path) => window.__TAURI__.core.convertFileSrc(path);
+// a phone can't read the PC's files, so it shows names without previews
+const assetUrl = (path) => (REMOTE ? "" : window.__TAURI__.core.convertFileSrc(path));
+const thumbUrl = (path) =>
+  REMOTE ? `/thumb?key=${remoteInvoke.key}&path=${encodeURIComponent(path)}` : assetUrl(path);
 const isImageFile = (path) => /\.(png|jpe?g|bmp|webp)$/i.test(path || "");
 const fileName = (path) => (path || "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 
@@ -238,7 +241,7 @@ function renderLibraryGrid() {
   }
   grid.replaceChildren(...items.map((item) => {
     const thumb = item.thumb
-      ? el("img", { src: assetUrl(item.thumb), alt: "", loading: "lazy" })
+      ? el("img", { src: thumbUrl(item.thumb), alt: "", loading: "lazy" })
       : el("div", { class: "thumb-wait" }, "…");
     const tile = el("div", { class: "oled-tile", "data-path": item.path, title: item.path }, [
       el("div", { class: "oled-thumb" }, [thumb, el("span", { class: "now-badge" }, "On the HydroShift")]),

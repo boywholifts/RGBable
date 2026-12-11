@@ -17,6 +17,7 @@ mod oled_modules;
 mod openrgb;
 mod openrgb_host;
 mod palette;
+mod remote;
 mod render;
 mod script;
 mod standby;
@@ -1054,6 +1055,29 @@ fn set_warmth(state: State<'_, AppState>, warmth: i8) {
 }
 
 #[tauri::command(async)]
+fn phone_control_status(app: AppHandle) -> remote::PhoneStatus {
+    remote::status(&app)
+}
+
+#[tauri::command(async)]
+fn set_phone_control(app: AppHandle, enabled: bool) -> remote::PhoneStatus {
+    app.state::<AppState>()
+        .engine
+        .update_config(|c| c.phone_control = enabled);
+    remote::apply(&app);
+    remote::status(&app)
+}
+
+/// A new key: every paired phone has to scan the new code.
+#[tauri::command(async)]
+fn new_phone_key(app: AppHandle) -> remote::PhoneStatus {
+    app.state::<AppState>()
+        .engine
+        .update_config(|c| c.phone_key = remote::new_key());
+    remote::status(&app)
+}
+
+#[tauri::command(async)]
 fn set_lock_loops(state: State<'_, AppState>, enabled: bool) {
     state.engine.update_config(|c| c.lock_loops = enabled);
     render::LOCK_LOOPS.store(enabled, std::sync::atomic::Ordering::Relaxed);
@@ -1917,6 +1941,9 @@ fn main() {
             delete_fan_profile,
             set_clean_transitions,
             set_lock_loops,
+            phone_control_status,
+            set_phone_control,
+            new_phone_key,
             set_reverse,
             set_off,
             set_all_off,
@@ -1967,6 +1994,7 @@ fn main() {
                 allow_preview(app.handle(), file);
             }
             handle_args(app.handle(), &startup_engine, &startup_args);
+            remote::apply(app.handle());
             let show = MenuItem::with_id(app, "show", "Open RGBable", true, None::<&str>)?;
             let quit = MenuItem::with_id(
                 app,

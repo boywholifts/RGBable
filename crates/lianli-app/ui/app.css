@@ -664,3 +664,48 @@ button, select, input, textarea { font-family: inherit; }
 .seq-row.unchained { background: transparent; border-style: dashed; }
 .seq-row.unchained > :not(.flow-only) { opacity: .45; }
 #page-sequence[data-mode="flow"] .seq-row.unchained .seq-speed { visibility: visible; }
+
+.phone-pair { display: flex; gap: 18px; align-items: center; margin-top: 12px; }
+.phone-pair[hidden] { display: none; }
+.phone-qr { width: 168px; height: 168px; flex: none; background: #fff; border-radius: 10px; padding: 6px; }
+.phone-qr svg { width: 100%; height: 100%; display: block; }
+.phone-info { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
+.phone-url { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); word-break: break-all; user-select: text; }
+
+/* Phone control: opened in a phone's browser from RGBable's phone control */
+.remote #update-banner,
+.remote .nav[data-page="settings"],
+.remote .nav[data-page="effects"],
+.remote .nav[data-page="fanscreens"],
+.remote .readouts-card,
+.remote #oled-pick,
+.remote #oled-folders-btn,
+.remote #oled-monitor-setup-note,
+.remote #oled-frame { display: none !important; }
+.pair-note { display: none; }
+.remote.unpaired .pair-note { display: block; position: fixed; inset: 0; z-index: 50; background: var(--bg); padding: 40px 28px; text-align: center; }
+.pair-note h2 { margin: 0 0 10px; }
+
+/* compact layout for phones and narrow windows */
+@media (max-width: 760px) {
+  body { display: block; font-size: 15px; user-select: auto; }
+  .sidebar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 12;
+    flex-direction: row; padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    border-right: none; border-top: 1px solid var(--line);
+  }
+  .brand, .sidebar-foot { display: none; }
+  nav { flex-direction: row; width: 100%; justify-content: space-around; gap: 0; }
+  .nav { flex-direction: column; gap: 2px; padding: 6px 4px; font-size: 10.5px; flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav .ico, .nav .ico svg { width: 22px; height: 22px; }
+  main { height: 100dvh; padding: 18px 14px calc(84px + env(safe-area-inset-bottom)); }
+  .page-head { flex-wrap: wrap; gap: 10px; }
+  .page-head > .row { flex-wrap: wrap; }
+  .grid, .stats, #m-fans, .rows, .oled-grid, .lib-grid { grid-template-columns: 1fr; }
+  .oled-grid { grid-template-columns: repeat(2, 1fr); }
+  .oled-stage { flex-direction: column; align-items: stretch; padding: 16px; }
+  .dev-layout { grid-template-columns: 1fr; }
+  .drawer { width: 100vw; }
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .btn, select, .seg button { min-height: 38px; }
+}

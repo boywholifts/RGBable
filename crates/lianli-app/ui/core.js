@@ -1,5 +1,36 @@
-// RGBable UI. Talks to the Rust side through Tauri commands.
-const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+// RGBable UI. Talks to the Rust side through Tauri commands, or, opened on a phone from
+// RGBable's phone control, through the same commands sent over the home network.
+const REMOTE = !window.__TAURI__;
+const REMOTE_KEY_STORE = "rgbable.phone-key";
+
+function remoteKey() {
+  const fromLink = /(?:^#|&)key=([0-9a-f]+)/.exec(location.hash);
+  if (fromLink) {
+    try { localStorage.setItem(REMOTE_KEY_STORE, fromLink[1]); } catch {}
+    history.replaceState(null, "", location.pathname);
+    return fromLink[1];
+  }
+  try { return localStorage.getItem(REMOTE_KEY_STORE) || ""; } catch { return ""; }
+}
+
+async function remoteInvoke(cmd, args) {
+  const response = await fetch(`/api/${cmd}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-RGBable-Key": remoteInvoke.key },
+    body: JSON.stringify(args || {}),
+  });
+  if (response.status === 401) {
+    document.body.classList.add("unpaired");
+    throw "Not paired: scan the code in RGBable's Settings → Phone control";
+  }
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw (result && result.error) || `RGBable answered ${response.status}`;
+  return result;
+}
+remoteInvoke.key = REMOTE ? remoteKey() : "";
+
+const invoke = REMOTE ? remoteInvoke : (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+if (REMOTE) document.body.classList.add("remote");
 const $ = (sel) => document.querySelector(sel);
 
 const DEFAULT_PRESETS = ["#8000ff", "#ff2040", "#00e5ff", "#ffffff", "#ff8a00", "#00ff6a"];
