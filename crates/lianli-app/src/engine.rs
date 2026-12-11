@@ -2204,11 +2204,6 @@ fn live_ffmpeg(
         ffmpeg.args(["-loop", "1"]);
     } else {
         ffmpeg.args(["-stream_loop", "-1"]);
-        if gpu {
-            // decoding a 4K video is most of the CPU work left once encoding moves to NVENC;
-            // ffmpeg decodes on the CPU instead if the card can't
-            ffmpeg.args(["-hwaccel", "auto"]);
-        }
     }
     ffmpeg
         .arg("-i")
