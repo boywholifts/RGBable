@@ -18,6 +18,21 @@ function showOnScreen(path) {
     screen.replaceChildren(el("div", { class: "oled-empty" }, "Nothing on the screen"));
     return;
   }
+  if (REMOTE) {
+    // a phone gets the picture or GIF itself, or a video's thumbnail: the videos are too big
+    // to send over Wi-Fi just for a preview
+    const item = oled.library && oled.library.items.find((i) => i.path === path);
+    const still = isImageFile(path) || /\.gif$/i.test(path) ? path : item && item.thumb;
+    if (!still) {
+      if (!item) oled.shownKey = "";
+      screen.replaceChildren(el("div", { class: "oled-empty" }, fileName(path)));
+      return;
+    }
+    const img = el("img", { alt: "", src: thumbUrl(still) });
+    img.style.objectFit = oled.fit;
+    screen.replaceChildren(img);
+    return;
+  }
   const media = isImageFile(path) || /\.gif$/i.test(path)
     ? el("img", { alt: "" })
     : el("video", { autoplay: "", loop: "", muted: "", playsinline: "" });

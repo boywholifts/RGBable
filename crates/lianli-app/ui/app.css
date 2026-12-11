@@ -421,7 +421,7 @@ textarea.code:focus { outline: 1px solid var(--accent); }
 input.search { width: 220px; padding: 6px 10px; font-size: 13px; }
 .oled-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .oled-grid .empty { grid-column: 1 / -1; }
-.oled-tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: border-color .15s; }
+.oled-tile { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: border-color .15s; }
 .oled-tile:hover { border-color: #4a3a60; }
 .oled-tile.selected { border-color: #ffb020; }
 .oled-thumb { position: relative; aspect-ratio: 2288 / 1080; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
@@ -680,8 +680,7 @@ button, select, input, textarea { font-family: inherit; }
 .remote .readouts-card,
 .remote #oled-pick,
 .remote #oled-folders-btn,
-.remote #oled-monitor-setup-note,
-.remote #oled-frame { display: none !important; }
+.remote #oled-monitor-setup-note { display: none !important; }
 .pair-note { display: none; }
 .remote.unpaired .pair-note { display: block; position: fixed; inset: 0; z-index: 50; background: var(--bg); padding: 40px 28px; text-align: center; }
 .pair-note h2 { margin: 0 0 10px; }
@@ -702,7 +701,8 @@ button, select, input, textarea { font-family: inherit; }
   .page-head { flex-wrap: wrap; gap: 10px; }
   .page-head > .row { flex-wrap: wrap; }
   .grid, .stats, #m-fans, .rows, .oled-grid, .lib-grid { grid-template-columns: 1fr; }
-  .oled-grid { grid-template-columns: repeat(2, 1fr); }
+  .oled-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .oled-frame { padding: 8px; border-radius: 16px; }
   .oled-stage { flex-direction: column; align-items: stretch; padding: 16px; }
   .dev-layout { grid-template-columns: 1fr; }
   .drawer { width: 100vw; }
