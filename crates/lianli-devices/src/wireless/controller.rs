@@ -26,17 +26,18 @@ use tracing::{debug, error, info, warn};
 const TX_FAILURE_THRESHOLD: u32 = 5;
 const MAX_MASTER_QUERY_WRITE_FAILURES: u32 = 3;
 
-/// Builds the RF_ClockSync frame. rf_data[14..64] always carries the vendor
-/// 0x14 "unset" sentinel: targeted frames read rx_type and channel from that
-/// region, and fans that latched sensor values there (rx = CPU temperature,
-/// channel 0) dropped off the receiver until power-cycled.
+/// Builds the RF_ClockSync frame byte for byte as L-Connect sends it: rf_data[14..64]
+/// carries the vendor 0x14 "unset" sentinel (targeted frames read rx_type and channel
+/// from there, and fans that latched sensor values dropped off the receiver), then the
+/// date and time, twelve more 0x14 bytes, and zeros.
 fn master_clock_rf_data(master_mac: &[u8; 6], payload: &[u8; 220]) -> Vec<u8> {
     let mut rf_data = vec![0u8; RF_DATA_SIZE];
     rf_data[0] = RF_SELECT;
     rf_data[1] = super::RF_CLOCK_SYNC;
     rf_data[8..14].copy_from_slice(master_mac);
     rf_data[14..64].fill(0x14);
-    rf_data[64..234].copy_from_slice(&payload[50..220]);
+    rf_data[64..71].copy_from_slice(&payload[32..39]);
+    rf_data[71..83].fill(0x14);
     rf_data
 }
 
@@ -1147,13 +1148,16 @@ mod tests {
         let mut payload = [0u8; 220];
         payload[0] = 82;
         payload[1] = 0;
+        payload[32..39].copy_from_slice(&[0x07, 0xea, 11, 11, 1, 3, 16]);
         payload[50] = 0xAB;
         let rf_data = master_clock_rf_data(&[1, 2, 3, 4, 5, 6], &payload);
 
         assert_eq!(rf_data.len(), RF_DATA_SIZE);
         assert_eq!(&rf_data[8..14], &[1, 2, 3, 4, 5, 6]);
         assert!(rf_data[14..64].iter().all(|&b| b == 0x14));
-        assert_eq!(rf_data[64], 0xAB);
+        assert_eq!(&rf_data[64..71], &[0x07, 0xea, 11, 11, 1, 3, 16]);
+        assert!(rf_data[71..83].iter().all(|&b| b == 0x14));
+        assert!(rf_data[83..].iter().all(|&b| b == 0));
     }
 
     #[test]
