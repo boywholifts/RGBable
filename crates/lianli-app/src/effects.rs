@@ -27,6 +27,8 @@ pub enum EffectKind {
     Aurora,
     Police,
     Drizzle,
+    /// Drizzle over a lit background: the first color is the background, the rest the drops.
+    DrizzleOver,
     /// Colors sweeping across a keyboard's columns.
     KeyWave,
     /// Rings spreading out from the middle of a keyboard.
@@ -361,7 +363,7 @@ impl Effect {
             return None;
         }
         match self.generic().kind {
-            EffectKind::Drizzle => {
+            EffectKind::Drizzle | EffectKind::DrizzleOver => {
                 let longest = match self.travel_span() {
                     Some(span) => {
                         (zones.iter().sum::<usize>() as f32 / span.len()).round() as usize
@@ -369,7 +371,7 @@ impl Effect {
                     None => zones.iter().copied().max().unwrap_or(1),
                 }
                 .max(1);
-                Some(self.colors().len() * 2 * longest)
+                Some(self.drizzle_drops() * 2 * longest)
             }
             _ => None,
         }
@@ -437,6 +439,7 @@ impl Effect {
             EffectKind::Aurora => 8000,
             EffectKind::Police => 1600,
             EffectKind::Drizzle => 2400 * self.colors().len() as u32,
+            EffectKind::DrizzleOver => 2400 * self.drizzle_drops() as u32,
             EffectKind::KeyWave => 4000,
             EffectKind::KeyRipple => 2500,
             EffectKind::KeyRain => 3000,
@@ -453,18 +456,32 @@ impl Effect {
     /// at different times.
     pub fn drizzle_track(&self, len: usize, zone: usize, phase: f32) -> Vec<[u8; 3]> {
         let colors = self.colors();
+        let over = self.kind == EffectKind::DrizzleOver;
         (0..len)
             .map(|i| {
                 let mut p = i as f32 / len.max(1) as f32;
                 if self.reverse {
                     p = 1.0 - p;
                 }
-                scale(
-                    drizzle(colors, phase.rem_euclid(1.0), p, len, zone),
-                    self.brightness,
-                )
+                let t = phase.rem_euclid(1.0);
+                let color = if over {
+                    drizzle_over(colors, t, p, len, zone)
+                } else {
+                    drizzle(colors, t, p, len, zone)
+                };
+                scale(color, self.brightness)
             })
             .collect()
+    }
+
+    /// How many drop colors a drizzle has (Drizzle on color keeps its first for the background).
+    pub fn drizzle_drops(&self) -> usize {
+        let colors = self.colors().len();
+        if self.kind == EffectKind::DrizzleOver {
+            colors.saturating_sub(1).max(1)
+        } else {
+            colors
+        }
     }
 
     /// The LEDs at `phase` (0..1 through the loop). `zones` are the LED counts of each
@@ -548,6 +565,7 @@ impl Effect {
                     EffectKind::Aurora => aurora(colors, phase, p),
                     EffectKind::Police => police(colors, phase, p),
                     EffectKind::Drizzle => drizzle(colors, phase, p, strip_leds, zone),
+                    EffectKind::DrizzleOver => drizzle_over(colors, phase, p, strip_leds, zone),
                     EffectKind::KeyWave
                     | EffectKind::KeyRipple
                     | EffectKind::KeyRain
@@ -829,6 +847,27 @@ const DRIZZLE_TAIL: [f32; 5] = [1.0, 0.5, 0.125, 0.03, 0.0];
 /// L-Connect's Drizzling: pairs of short drops run along each zone with a lane-length gap
 /// after them. Each pair takes the next color, and zones start at different points.
 fn drizzle(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> [u8; 3] {
+    let (color, level) = drizzle_drop(colors, t, p, count, zone);
+    dim(color, level)
+}
+
+/// Drizzle over the first color: the drops fade into the background rather than to black.
+fn drizzle_over(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> [u8; 3] {
+    let background = colors[0];
+    let drops = if colors.len() > 1 {
+        &colors[1..]
+    } else {
+        colors
+    };
+    let (drop, level) = drizzle_drop(drops, t, p, count, zone);
+    std::array::from_fn(|c| {
+        let (b, d) = (f32::from(background[c]), f32::from(drop[c]));
+        (b + (d - b) * level).round() as u8
+    })
+}
+
+/// The drop color at this LED and how strongly it shows (0 to 1).
+fn drizzle_drop(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> ([u8; 3], f32) {
     let length = count.max(1) as f32;
     let cycle = length * 2.0;
     let offset = (hash(zone) as usize % count.max(1)) as f32;
@@ -845,7 +884,7 @@ fn drizzle(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> [u8
     };
     let level = tail(pattern).max(tail(pattern - second));
     let drop = (along / cycle).floor() as i64 + zone as i64;
-    dim(colors[drop.rem_euclid(colors.len() as i64) as usize], level)
+    (colors[drop.rem_euclid(colors.len() as i64) as usize], level)
 }
 
 /// Two halves flashing twice each, in turn.
@@ -895,7 +934,7 @@ mod tests {
         assert_eq!(periods.len(), 1, "{periods:?}");
     }
 
-    const ALL: [EffectKind; 23] = [
+    const ALL: [EffectKind; 24] = [
         EffectKind::Static,
         EffectKind::Breathing,
         EffectKind::ColorCycle,
@@ -915,11 +954,24 @@ mod tests {
         EffectKind::Aurora,
         EffectKind::Police,
         EffectKind::Drizzle,
+        EffectKind::DrizzleOver,
         EffectKind::KeyWave,
         EffectKind::KeyRipple,
         EffectKind::KeyRain,
         EffectKind::KeyHighlight,
     ];
+
+    #[test]
+    fn drizzle_over_keeps_the_background_between_drops() {
+        let white = [255, 255, 255];
+        let red = [255, 0, 0];
+        let e = effect(EffectKind::DrizzleOver, &[white, red]);
+        let frame = e.frame(&[40], 0.3);
+        assert!(frame.iter().filter(|c| **c == white).count() > 20);
+        assert!(frame.contains(&red));
+        assert!(frame.iter().all(|c| c[0] == 255));
+        assert_eq!(e.period_ms(), 2400);
+    }
 
     #[test]
     fn frames_cover_every_led_and_loop_seamlessly() {

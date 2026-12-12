@@ -985,7 +985,10 @@ fn fan_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames>
         || usize::from(profile.led_count) != fans * 52
         || !same(&lighting.inner)
         || !same(&lighting.outer)
-        || effect.generic().kind != EffectKind::Drizzle
+        || !matches!(
+            effect.generic().kind,
+            EffectKind::Drizzle | EffectKind::DrizzleOver
+        )
         || effect.taking_turns().is_some()
         || effect.span.is_some_and(|s| s.len < 1000)
     {
@@ -993,7 +996,7 @@ fn fan_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames>
     }
     let effect = effect.generic();
     let len = fans * PER_FAN;
-    let count = (effect.colors.len().max(1) * 2 * len).max(2);
+    let count = (effect.drizzle_drops() * 2 * len).max(2);
     let frames = (0..count)
         .map(|n| {
             let phase = n as f32 / count as f32;
