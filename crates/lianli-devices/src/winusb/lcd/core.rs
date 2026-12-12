@@ -610,6 +610,14 @@ const OVERLAY_REPLIES: [u8; 3] = [0x66, 0x67, 0x0F];
 const OVERLAY_REPLY_WAIT: Duration = Duration::from_millis(300);
 
 fn buffer_level(response: &[u8]) -> Option<u8> {
+    // an overlay command's answer carries no level: taking its 1 for room left would
+    // overfill the panel, which drops video and shows green blocks
+    if response
+        .first()
+        .is_some_and(|cmd| OVERLAY_REPLIES.contains(cmd))
+    {
+        return None;
+    }
     response.get(8).copied()
 }
 
@@ -1450,7 +1458,9 @@ impl WinUsbLcdCore {
                 .filter(|level| *level <= 2)
                 .context("LCD buffer did not drain; stopping H.264 playback")?;
         }
-        self.send_overlay();
+        if level <= 2 {
+            self.send_overlay();
+        }
         self.flush_pending_control(Some(level));
         Ok(())
     }
@@ -1501,6 +1511,8 @@ impl WinUsbLcdCore {
                     _ => break,
                 }
             }
+            // nothing late may be left to be read as the next chunk's answer
+            transport.read_flush();
             if !answered {
                 debug!("{label}: no answer");
             } else if label == "PushPng"
@@ -1981,6 +1993,13 @@ mod h264_negotiation_tests {
         bytes[8] = 4;
         let response = super::LcdResponse { bytes, length: 9 };
         assert_eq!(super::buffer_level(&response), Some(4));
+        bytes[0] = 0x66;
+        bytes[8] = 1;
+        assert_eq!(
+            super::buffer_level(&super::LcdResponse { bytes, length: 9 }),
+            None
+        );
+        bytes[0] = 0x7a;
         bytes[8] = 0;
         assert_eq!(
             super::buffer_level(&super::LcdResponse { bytes, length: 9 }),
