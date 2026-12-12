@@ -37,6 +37,9 @@ pub struct DiscoveredDevice {
     /// device-default if the firmware resets idle; compare against the desired
     /// effect_index to detect that and re-send the RGB packet.
     pub effect_index: [u8; 4],
+    /// The device's own RF clock (0.625 ms ticks, record bytes 14..18) and when it was
+    /// read. Under L-Connect every device keeps within a few ms of the dongle's clock.
+    pub clock: Option<(u32, Instant)>,
     /// Status flags decoded from `fans_speed[0]` bitfield.
     pub is_sync_mb_light: bool,
     pub is_pwm_line_on: bool,
@@ -244,6 +247,10 @@ pub(super) fn parse_device_record(data: &[u8], list_index: u8) -> Option<Discove
 
     let mut effect_index = [0u8; 4];
     effect_index.copy_from_slice(&data[20..24]);
+    let clock = Some((
+        u32::from_be_bytes(data[14..18].try_into().unwrap()),
+        Instant::now(),
+    ));
 
     Some(DiscoveredDevice {
         mac,
@@ -261,6 +268,7 @@ pub(super) fn parse_device_record(data: &[u8], list_index: u8) -> Option<Discove
         list_index,
         coolant_temp_c,
         effect_index,
+        clock,
         is_sync_mb_light,
         is_pwm_line_on,
         bind_intent: false,
@@ -819,6 +827,7 @@ fn merge_sightings(
         p.cmd_seq = rec.cmd_seq;
         p.coolant_temp_c = rec.coolant_temp_c;
         p.effect_index = rec.effect_index;
+        p.clock = rec.clock;
         p.is_sync_mb_light = rec.is_sync_mb_light;
         p.is_pwm_line_on = rec.is_pwm_line_on;
         p.bind_intent = intent;
@@ -1088,6 +1097,7 @@ mod tests {
             list_index: 0,
             coolant_temp_c: None,
             effect_index: [0; 4],
+            clock: None,
             is_sync_mb_light: false,
             is_pwm_line_on: false,
             bind_intent: false,

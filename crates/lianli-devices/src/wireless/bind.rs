@@ -432,6 +432,7 @@ mod tests {
             list_index: 0,
             coolant_temp_c: None,
             effect_index: [0; 4],
+            clock: None,
             is_sync_mb_light: false,
             is_pwm_line_on: false,
             bind_intent: false,

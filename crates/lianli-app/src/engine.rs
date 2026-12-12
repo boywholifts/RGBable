@@ -1613,6 +1613,14 @@ impl Engine {
         let mut full_retries: BTreeMap<[u8; 6], u32> = BTreeMap::new();
         let mut last_verify = Instant::now();
         let mut last_ring_frame = Instant::now();
+        // Each device reports its own RF clock; under L-Connect they stay within a few ms
+        // of the dongle's. One that wanders off plays its loop out of step with the rest.
+        const DRIFT_LIMIT_MS: i64 = 1000;
+        const DRIFT_RESEND_GAP: Duration = Duration::from_secs(300);
+        const DRIFT_REPORT_EVERY: Duration = Duration::from_secs(600);
+        let mut drift_strikes: BTreeMap<[u8; 6], u8> = BTreeMap::new();
+        let mut drift_resent: BTreeMap<[u8; 6], Instant> = BTreeMap::new();
+        let mut drift_reported: Option<Instant> = None;
 
         loop {
             let controllers = self.controllers.read().clone();
@@ -1751,10 +1759,40 @@ impl Engine {
 
             if last_verify.elapsed() >= VERIFY_EVERY {
                 last_verify = Instant::now();
+                let master = master_clock(wireless);
+                let devices = wireless.devices();
+                let mut drifts = Vec::new();
                 for ctl in &controllers {
                     let Target::Wireless { mac } = &ctl.target else {
                         continue;
                     };
+                    let drift = master.and_then(|master| {
+                        clock_drift_ms(devices.iter().find(|d| &d.mac == mac)?, master)
+                    });
+                    if let Some(ms) = drift {
+                        drifts.push(format!("{} {ms:+} ms", ctl.id));
+                        if ms.abs() <= DRIFT_LIMIT_MS {
+                            if drift_strikes.remove(mac).is_some_and(|s| s >= 2) {
+                                info!("{}: its clock is back in step with the dongle", ctl.id);
+                            }
+                        } else {
+                            let strikes = drift_strikes.entry(*mac).or_default();
+                            *strikes = strikes.saturating_add(1);
+                            if *strikes == 2
+                                && drift_resent
+                                    .get(mac)
+                                    .is_none_or(|at| at.elapsed() >= DRIFT_RESEND_GAP)
+                            {
+                                warn!(
+                                    "{}: its clock is {ms:+} ms off the dongle's, re-sending its lighting",
+                                    ctl.id
+                                );
+                                drift_resent.insert(*mac, Instant::now());
+                                ctl.dirty.store(true, Ordering::Release);
+                                continue;
+                            }
+                        }
+                    }
                     // A fan controller that dropped its fans for a moment restarted and plays
                     // the effect stored for power-on, which can match what was sent and so
                     // pass as shown; it gets its lighting again, freshly drawn.
@@ -1798,6 +1836,12 @@ impl Engine {
                         *strikes = 0;
                         ctl.dirty.store(true, Ordering::Release);
                     }
+                }
+                if !drifts.is_empty()
+                    && drift_reported.is_none_or(|at| at.elapsed() >= DRIFT_REPORT_EVERY)
+                {
+                    drift_reported = Some(Instant::now());
+                    info!("Wireless clocks vs the dongle: {}", drifts.join(", "));
                 }
             }
 
@@ -1991,7 +2035,11 @@ impl Engine {
             return self.oled_monitor_loop(oled, monitor, stop);
         }
         let modules = self.config.lock().widgets_for(&oled.file.to_string_lossy());
-        if !modules.is_empty() {
+        // an animated widget is a second video, which only the live encode can lay on
+        if modules
+            .iter()
+            .any(|m| m.kind == ModuleKind::Video && Path::new(&m.file).is_file())
+        {
             return self.oled_live_loop(oled, &modules, stop);
         }
         use lianli_devices::winusb::lcd::WinUsbLcdDevice;
@@ -2008,7 +2056,22 @@ impl Engine {
             *self.oled_state.write() = "Playing".into();
             let result = find_wired(0x1CBE, 0xA068)
                 .and_then(|det| WinUsbLcdDevice::open(det.device, 0xA068))
-                .and_then(|mut lcd| lcd.stream_h264(&encoded, true, stop, oled.fps as f32));
+                .and_then(|mut lcd| {
+                    let link = lcd.shared_transport();
+                    if modules.is_empty() {
+                        link.set_overlay(None);
+                        return lcd.stream_h264(&encoded, true, stop, oled.fps as f32);
+                    }
+                    // like L-Connect: the panel plays the video itself and the widgets
+                    // go over it as a see-through picture once a second
+                    let done = AtomicBool::new(false);
+                    thread::scope(|scope| {
+                        scope.spawn(|| self.feed_png_overlay(&modules, &link, stop, &done));
+                        let streamed = lcd.stream_h264(&encoded, true, stop, oled.fps as f32);
+                        done.store(true, Ordering::Release);
+                        streamed
+                    })
+                });
             if stop.load(Ordering::Acquire) {
                 break;
             }
@@ -2040,6 +2103,7 @@ impl Engine {
                     let streamed = find_wired(0x1CBE, 0xA068)
                         .and_then(|det| WinUsbLcdDevice::open(det.device, 0xA068))
                         .and_then(|mut lcd| {
+                            lcd.shared_transport().set_overlay(None);
                             lcd.stream_h264_reader(&mut video_out, stop, oled.fps as f32)
                         });
                     let _ = ffmpeg.kill();
@@ -2126,6 +2190,7 @@ impl Engine {
                 let streamed = find_wired(0x1CBE, 0xA068)
                     .and_then(|det| WinUsbLcdDevice::open(det.device, 0xA068))
                     .and_then(|mut lcd| {
+                        lcd.shared_transport().set_overlay(None);
                         lcd.stream_h264_reader(&mut video_out, stop, oled.fps as f32)
                     });
                 let _ = ffmpeg.kill();
@@ -2179,6 +2244,72 @@ impl Engine {
             thread::sleep(next.saturating_duration_since(Instant::now()));
         }
     }
+}
+
+impl Engine {
+    /// Hands the screen the widgets as a transparent PNG once a second until stopped.
+    fn feed_png_overlay(
+        &self,
+        modules: &[OledModule],
+        link: &lianli_devices::winusb::lcd::LcdLink,
+        stop: &AtomicBool,
+        done: &AtomicBool,
+    ) {
+        let mut gpu = modules
+            .iter()
+            .any(|m| m.reading().uses_gpu())
+            .then(oled_modules::Gpu::new);
+        let cpu = modules.iter().any(|m| m.reading().uses_cpu());
+        let mut next = Instant::now();
+        while !stop.load(Ordering::Acquire) && !done.load(Ordering::Acquire) {
+            let readings = self.readings(gpu.as_mut(), cpu);
+            let frame = oled_modules::render(modules, &readings, chrono::Local::now());
+            match overlay_png(&oled_modules::rotate_clockwise(&frame)) {
+                Ok(png) => link.set_overlay(Some(png)),
+                Err(e) => debug!("drawing the widget overlay: {e:#}"),
+            }
+            next += Duration::from_secs(1);
+            while Instant::now() < next
+                && !stop.load(Ordering::Acquire)
+                && !done.load(Ordering::Acquire)
+            {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// How far a device's own RF clock is from the dongle's master clock, in ms (positive:
+/// ahead). Both count 0.625 ms ticks.
+fn clock_drift_ms(device: &DiscoveredDevice, master: (u32, Instant)) -> Option<i64> {
+    Some(drift_ms(device.clock?, master))
+}
+
+fn drift_ms((ticks, at): (u32, Instant), (master, read_at): (u32, Instant)) -> i64 {
+    const TICKS_PER_SEC: f64 = 1600.0;
+    let since = if at >= read_at {
+        (at - read_at).as_secs_f64()
+    } else {
+        -(read_at - at).as_secs_f64()
+    };
+    let expected = master.wrapping_add_signed((since * TICKS_PER_SEC).round() as i32);
+    (f64::from(ticks.wrapping_sub(expected) as i32) * 1000.0 / TICKS_PER_SEC).round() as i64
+}
+
+/// The upright overlay frame (1080 × 2288, as the panel stands) as a PNG.
+fn overlay_png(rgba: &[u8]) -> Result<Vec<u8>> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(
+            rgba,
+            oled_modules::HEIGHT,
+            oled_modules::WIDTH,
+            image::ExtendedColorType::Rgba8,
+        )
+        .context("encoding the overlay")?;
+    Ok(png)
 }
 
 fn sleep_unless_stopped(duration: Duration, stop: &AtomicBool) {
@@ -2670,6 +2801,31 @@ fn prepare_lighting(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clock_drift_matches_l_connects_capture() {
+        // dongle 0x206f03 at 19.93 ms, top fans 0x206f10 at 34.42 ms: in step
+        let start = std::time::Instant::now();
+        let master = (0x0020_6f03, start);
+        let fan = (
+            0x0020_6f10,
+            start + std::time::Duration::from_micros(14_490),
+        );
+        assert_eq!(super::drift_ms(fan, master), -6);
+        let behind = (0x0020_6f03, start + std::time::Duration::from_secs(2));
+        assert_eq!(super::drift_ms(behind, master), -2000);
+        let wrapped = (5, start);
+        assert_eq!(super::drift_ms(wrapped, (u32::MAX - 10, start)), 10);
+    }
+
+    #[test]
+    fn widget_overlay_is_a_portrait_png() {
+        let frame =
+            vec![0u8; (super::oled_modules::WIDTH * super::oled_modules::HEIGHT * 4) as usize];
+        let png = super::overlay_png(&frame).unwrap();
+        assert_eq!(&png[..4], b"\x89PNG");
+        assert_eq!(&png[16..24], &[0, 0, 0x04, 0x38, 0, 0, 0x08, 0xf0]);
+    }
+
     #[test]
     fn settings_survive_a_save_cut_short() {
         let dir = std::env::temp_dir().join(format!("rgbable-config-{}", std::process::id()));

@@ -133,6 +133,10 @@ pub struct LcdLink {
     software_cooling: AtomicBool,
     storage_interrupted: AtomicBool,
     pending: Mutex<Vec<PendingCmd>>,
+    /// A new overlay picture for the stream thread to lay over the video (an empty one
+    /// clears it), and whether one may still be up on the panel.
+    overlay: Mutex<Option<Vec<u8>>>,
+    overlay_shown: AtomicBool,
 }
 
 impl LcdLink {
@@ -148,7 +152,15 @@ impl LcdLink {
             software_cooling: AtomicBool::new(true),
             storage_interrupted: AtomicBool::new(false),
             pending: Mutex::new(Vec::new()),
+            overlay: Mutex::new(None),
+            overlay_shown: AtomicBool::new(true),
         }
+    }
+
+    /// Lays a transparent PNG over the playing video, the way L-Connect shows its widgets
+    /// (sent at the stream's next chance); `None` takes the overlay away.
+    pub fn set_overlay(&self, png: Option<Vec<u8>>) {
+        *self.overlay.lock() = Some(png.unwrap_or_default());
     }
 
     pub fn lock(&self) -> MutexGuard<'_, RusbBulk> {
@@ -1215,6 +1227,7 @@ impl WinUsbLcdCore {
                 Some(level) if level <= threshold => return Some(level),
                 Some(level) => {
                     last = Some(level);
+                    self.send_overlay();
                     std::thread::sleep(WAIT_BUFFER_POLL)
                 }
                 None => {
@@ -1421,8 +1434,41 @@ impl WinUsbLcdCore {
                 .filter(|level| *level <= 2)
                 .context("LCD buffer did not drain; stopping H.264 playback")?;
         }
+        self.send_overlay();
         self.flush_pending_control(Some(level));
         Ok(())
+    }
+
+    /// Sends the newest overlay picture. L-Connect sends these once a second whatever the
+    /// buffer level (3 and 4 in its capture), so this doesn't wait for room the way the
+    /// cooling commands do.
+    fn send_overlay(&mut self) {
+        let Some(png) = self.transport.overlay.lock().take() else {
+            return;
+        };
+        let (label, packet) = if png.is_empty() {
+            if !self.transport.overlay_shown.swap(false, Ordering::AcqRel) {
+                return;
+            }
+            ("ClearPng", self.builder.clear_png_header_winusb())
+        } else {
+            self.transport.overlay_shown.store(true, Ordering::Release);
+            let mut packet = self.builder.png_header_winusb(png.len());
+            packet.extend_from_slice(&png);
+            ("PushPng", packet)
+        };
+        let cmd = PendingCmd {
+            label,
+            packet,
+            reply_wait: Duration::from_millis(200),
+            queued_at: Instant::now(),
+            play_safe: true,
+            ring_key: None,
+            cancelled: None,
+        };
+        if let Err(e) = self.send_deferred(&cmd) {
+            debug!("{label} write failed: {e}");
+        }
     }
 
     /// Mark the start of an H.264 stream: control writers defer to us.
