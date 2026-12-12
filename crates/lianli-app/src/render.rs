@@ -1023,6 +1023,40 @@ fn fan_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames>
     })
 }
 
+/// Drizzle on color on a Strimer: each lane is its own track and starts at its own point,
+/// so drops come down the lanes at different times the way the Strimers' own Drizzling does,
+/// rather than in a line across them.
+fn strimer_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
+    let lanes = lane_count(Some(profile));
+    let effect = lighting.primary()?;
+    if lanes == 0
+        || lighting.lanes.iter().flatten().any(|e| e != effect)
+        || effect.generic().kind != EffectKind::DrizzleOver
+        || effect.travel_span().is_some()
+        || effect.turn.is_some()
+    {
+        return None;
+    }
+    let effect = effect.generic();
+    let lane_len = usize::from(profile.led_count) / lanes;
+    let count = (effect.drizzle_drops() * 2 * lane_len).max(2);
+    let frames = (0..count)
+        .map(|n| {
+            let phase = n as f32 / count as f32;
+            (0..lanes)
+                .flat_map(|lane| effect.drizzle_track(lane_len, lane, phase))
+                .collect()
+        })
+        .collect();
+    Some(Frames {
+        frames,
+        timing: RgbPlaybackTiming {
+            interval_hundredths: (u64::from(effect.period_ms()) * 160 / count as u64) as u32,
+            ..Default::default()
+        },
+    })
+}
+
 /// Duel on a Strimer, which L-Connect doesn't have there (see [`duel_frames`]).
 fn strimer_duel(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
     let lanes = lane_count(Some(profile));
@@ -1059,6 +1093,7 @@ pub fn wireless_frames(
     if let Some((mut native, p)) = profile.and_then(|p| {
         lianli_frames(twins.as_ref().unwrap_or(lighting), base, p)
             .or_else(|| strimer_duel(lighting, p))
+            .or_else(|| strimer_drizzle(lighting, p))
             .or_else(|| fan_drizzle(lighting, p))
             .map(|f| (f, p))
     }) {
@@ -1595,6 +1630,32 @@ mod tests {
         assert_eq!(balance([255, 0, 0], 50), [255, 0, 0]);
         let cool = balance([255, 255, 255], -30);
         assert!(cool[2] == 255 && cool[0] < cool[1], "{cool:?}");
+    }
+
+    #[test]
+    fn drizzle_on_color_runs_each_strimer_lane_on_its_own() {
+        let strimer = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            led_count: 132,
+            fan_count: 0,
+            ..sl_v4(1)
+        };
+        let lighting = Lighting::whole(Effect {
+            kind: EffectKind::DrizzleOver,
+            colors: vec![[255, 255, 255], [255, 0, 0], [0, 0, 255]],
+            ..Effect::default()
+        });
+        let frames = strimer_drizzle(&lighting, strimer).unwrap();
+        let lane = |f: &Vec<[u8; 3]>, l: usize| f[l * 22..(l + 1) * 22].to_vec();
+        assert!(frames
+            .frames
+            .iter()
+            .any(|f| (1..6).any(|l| lane(f, l) != lane(f, 0))));
+        assert!(
+            frames.compressed_len().unwrap() < 3 * 1024,
+            "{}",
+            frames.compressed_len().unwrap()
+        );
     }
 
     #[test]
