@@ -2052,8 +2052,11 @@ impl Engine {
                 return;
             }
         };
+        // quick failures with the overlay on: past two, the widgets are drawn into the video
+        let mut overlay_failures = 0;
         while !stop.load(Ordering::Acquire) {
             *self.oled_state.write() = "Playing".into();
+            let started = Instant::now();
             let result = find_wired(0x1CBE, 0xA068)
                 .and_then(|det| WinUsbLcdDevice::open(det.device, 0xA068))
                 .and_then(|mut lcd| {
@@ -2078,6 +2081,15 @@ impl Engine {
             if let Err(e) = result {
                 warn!("OLED stream stopped: {e:#}; retrying in 5 s");
                 *self.oled_state.write() = "Reconnecting".into();
+                if !modules.is_empty() && started.elapsed() < Duration::from_secs(30) {
+                    overlay_failures += 1;
+                    if overlay_failures >= 2 {
+                        warn!("the screen won't play with the widget overlay; drawing the widgets into the video instead");
+                        return self.oled_live_loop(oled, &modules, stop);
+                    }
+                }
+            } else {
+                overlay_failures = 0;
             }
             sleep_unless_stopped(Duration::from_secs(5), stop);
         }
@@ -2815,6 +2827,29 @@ mod tests {
         assert_eq!(super::drift_ms(behind, master), -2000);
         let wrapped = (5, start);
         assert_eq!(super::drift_ms(wrapped, (u32::MAX - 10, start)), 10);
+    }
+
+    #[test]
+    #[ignore]
+    fn overlay_size_probe() {
+        use super::oled_modules::{self, ModuleKind, OledModule};
+        let modules = vec![
+            OledModule {
+                size: 120,
+                ..OledModule::new(ModuleKind::Clock)
+            },
+            OledModule {
+                size: 120,
+                y: 800,
+                label: "CPU Temp".into(),
+                ..OledModule::new(ModuleKind::GpuLoad)
+            },
+        ];
+        let frame = oled_modules::render(&modules, &Default::default(), chrono::Local::now());
+        let up = oled_modules::rotate_clockwise(&frame);
+        let t = std::time::Instant::now();
+        let png = super::overlay_png(&up).unwrap();
+        eprintln!("png {} bytes in {:?}", png.len(), t.elapsed());
     }
 
     #[test]

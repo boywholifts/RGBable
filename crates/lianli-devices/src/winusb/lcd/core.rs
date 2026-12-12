@@ -137,6 +137,7 @@ pub struct LcdLink {
     /// clears it), and whether one may still be up on the panel.
     overlay: Mutex<Option<Vec<u8>>>,
     overlay_shown: AtomicBool,
+    overlay_logged: AtomicBool,
 }
 
 impl LcdLink {
@@ -154,6 +155,7 @@ impl LcdLink {
             pending: Mutex::new(Vec::new()),
             overlay: Mutex::new(None),
             overlay_shown: AtomicBool::new(true),
+            overlay_logged: AtomicBool::new(false),
         }
     }
 
@@ -602,6 +604,10 @@ impl std::ops::Deref for LcdResponse {
         &self.bytes[..self.length]
     }
 }
+
+/// Commands whose late answer can land on a level query: overlay, clear, frame rate.
+const OVERLAY_REPLIES: [u8; 3] = [0x66, 0x67, 0x0F];
+const OVERLAY_REPLY_WAIT: Duration = Duration::from_millis(300);
 
 fn buffer_level(response: &[u8]) -> Option<u8> {
     response.get(8).copied()
@@ -1194,7 +1200,12 @@ impl WinUsbLcdCore {
         let header = self.builder.query_buffer_level_header_winusb();
         self.tx_write_full(&header).ok()?;
         let mut buf = [0u8; 512];
-        match self.tx_read(&mut buf) {
+        let mut read = self.tx_read(&mut buf);
+        // a late answer to an overlay command isn't the level: the next one is
+        if matches!(read, Ok(n) if n > 0 && OVERLAY_REPLIES.contains(&buf[0])) {
+            read = self.tx_read(&mut buf);
+        }
+        match read {
             Ok(n) if n > 0 => {
                 self.tx_read_flush();
                 buffer_level(&buf[..n])
@@ -1211,6 +1222,7 @@ impl WinUsbLcdCore {
     pub(crate) fn wait_buffer(&mut self, threshold: u8, stop: Option<&AtomicBool>) -> Option<u8> {
         let mut iter = 0u32;
         let mut last = None;
+        let mut missed = 0u8;
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if lianli_transport::usb::shutting_down()
@@ -1227,7 +1239,11 @@ impl WinUsbLcdCore {
                 Some(level) if level <= threshold => return Some(level),
                 Some(level) => {
                     last = Some(level);
-                    self.send_overlay();
+                    std::thread::sleep(WAIT_BUFFER_POLL)
+                }
+                None if missed < 2 => {
+                    missed += 1;
+                    debug!("Buffer wait: no response, asking again");
                     std::thread::sleep(WAIT_BUFFER_POLL)
                 }
                 None => {
@@ -1439,35 +1455,63 @@ impl WinUsbLcdCore {
         Ok(())
     }
 
-    /// Sends the newest overlay picture. L-Connect sends these once a second whatever the
-    /// buffer level (3 and 4 in its capture), so this doesn't wait for room the way the
-    /// cooling commands do.
+    /// Sends the newest overlay picture the way L-Connect does: the frame rate again, then
+    /// the PNG, each answered before the next. L-Connect sends these once a second
+    /// whatever the buffer level (3 and 4 in its capture), so this doesn't wait for room
+    /// the way the cooling commands do.
     fn send_overlay(&mut self) {
         let Some(png) = self.transport.overlay.lock().take() else {
             return;
         };
-        let (label, packet) = if png.is_empty() {
+        let mut exchanges = Vec::new();
+        if png.is_empty() {
             if !self.transport.overlay_shown.swap(false, Ordering::AcqRel) {
                 return;
             }
-            ("ClearPng", self.builder.clear_png_header_winusb())
+            exchanges.push(("ClearPng", 0x67, self.builder.clear_png_header_winusb()));
         } else {
             self.transport.overlay_shown.store(true, Ordering::Release);
+            if let Some(fps) = self.stream_fps {
+                let fps = fps.round().clamp(1.0, self.screen.max_fps as f32) as u8;
+                exchanges.push((
+                    "FrameRate",
+                    0x0F,
+                    self.builder.frame_rate_header_winusb(fps),
+                ));
+            }
             let mut packet = self.builder.png_header_winusb(png.len());
             packet.extend_from_slice(&png);
-            ("PushPng", packet)
-        };
-        let cmd = PendingCmd {
-            label,
-            packet,
-            reply_wait: Duration::from_millis(200),
-            queued_at: Instant::now(),
-            play_safe: true,
-            ring_key: None,
-            cancelled: None,
-        };
-        if let Err(e) = self.send_deferred(&cmd) {
-            debug!("{label} write failed: {e}");
+            exchanges.push(("PushPng", 0x66, packet));
+        }
+        for (label, command, packet) in exchanges {
+            let transport = self.transport.lock();
+            if let Err(e) = transport.write_full(&packet, self.write_timeout) {
+                warn!("{label} write failed: {e}");
+                return;
+            }
+            let mut buf = [0u8; 512];
+            let mut answered = false;
+            for _ in 0..3 {
+                match transport.read(&mut buf, OVERLAY_REPLY_WAIT) {
+                    Ok(n) if n > 0 && buf[0] == command => {
+                        answered = true;
+                        break;
+                    }
+                    Ok(n) if n > 0 => debug!("{label}: skipping a reply to {:#04x}", buf[0]),
+                    _ => break,
+                }
+            }
+            if !answered {
+                debug!("{label}: no answer");
+            } else if label == "PushPng"
+                && !self.transport.overlay_logged.swap(true, Ordering::AcqRel)
+            {
+                info!(
+                    "{}: widget overlay accepted ({:02x?})",
+                    self.name,
+                    &buf[..12]
+                );
+            }
         }
     }
 
