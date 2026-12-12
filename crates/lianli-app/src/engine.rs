@@ -820,6 +820,12 @@ impl Engine {
                 .spawn(move || engine.keep_fans_spinning(&wireless))?;
         }
         {
+            let wireless = wireless.clone();
+            thread::Builder::new()
+                .name("rf-heartbeat".into())
+                .spawn(move || rf_heartbeat(&wireless))?;
+        }
+        {
             let engine = self.clone();
             thread::Builder::new()
                 .name("rgb-writer".into())
@@ -2398,6 +2404,24 @@ fn warn_ring(e: &anyhow::Error) {
     if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
         *last = Some(Instant::now());
         warn!("OLED ring: {e:#} (repeats are logged once a minute)");
+    }
+}
+
+/// The master clock broadcast (RF 0x14) L-Connect sends about once a second. Without it
+/// the fans' firmware drifts into a fallback of its own: their effects slow down, some
+/// restart into their stored effect, and RPM can spike. Ends when the dongle goes away.
+fn rf_heartbeat(wireless: &WirelessController) {
+    use lianli_devices::wireless::{build_payload, SensorSnapshot};
+    let mut failures = 0;
+    while failures < 30 {
+        match wireless.queue_master_clock(&build_payload(&SensorSnapshot::default())) {
+            Ok(()) => failures = 0,
+            Err(e) => {
+                failures += 1;
+                debug!("master clock not queued: {e:#}");
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
     }
 }
 
