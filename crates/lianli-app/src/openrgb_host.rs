@@ -336,18 +336,6 @@ pub fn start() -> Result<()> {
     Ok(())
 }
 
-/// Starts OpenRGB afresh when it's running but has stopped answering: [`start`] leaves a
-/// running copy alone, so a hung one would never come back.
-pub fn restart() -> Result<()> {
-    if let Some(service) = running_service() {
-        bail!("OpenRGB runs as the Windows service {service}, which RGBable can't restart");
-    }
-    if task_state().is_some_and(|t| t.contains("Running")) {
-        let _ = run("schtasks", &["/End", "/TN", TASK]);
-    }
-    start()
-}
-
 /// The name of a running Windows service that runs OpenRGB, if there is one.
 fn running_service() -> Option<String> {
     if !cfg!(windows) {
