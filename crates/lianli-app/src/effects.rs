@@ -353,7 +353,7 @@ impl Effect {
         self
     }
 
-    fn colors(&self) -> &[[u8; 3]] {
+    pub fn colors(&self) -> &[[u8; 3]] {
         if self.colors.is_empty() {
             std::slice::from_ref(&FALLBACK_COLOR)
         } else {

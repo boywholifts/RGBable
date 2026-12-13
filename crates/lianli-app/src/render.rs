@@ -1046,23 +1046,65 @@ fn strimer_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Fra
     }
     let effect = effect.generic();
     let lane_len = usize::from(profile.led_count) / lanes;
-    let count = (effect.drizzle_drops() * 2 * lane_len).max(2);
-    let frames = (0..count)
-        .map(|n| {
-            let phase = n as f32 / count as f32;
-            (0..lanes)
-                .flat_map(|lane| effect.drizzle_track(lane_len, lane, phase))
-                .collect()
-        })
-        .collect();
-    Some(Frames {
-        frames,
-        timing: RgbPlaybackTiming {
-            interval_hundredths: (u64::from(effect.period_ms()) * 160 / count as u64) as u32,
-            ..Default::default()
-        },
-    })
+    let over = effect.kind == EffectKind::DrizzleOver;
+    let palette = &effect.colors()[usize::from(over)..];
+    let palette = if palette.is_empty() {
+        effect.colors()
+    } else {
+        palette
+    };
+    // Every drop color in the loop makes it longer. Past what a Strimer reliably takes,
+    // each lane cycles fewer colors (each lane a different set) rather than the motion
+    // getting choppy.
+    let mut best = None;
+    for per_lane in (1..=palette.len()).rev() {
+        let lane_effects: Vec<Effect> = (0..lanes)
+            .map(|lane| {
+                let mut colors: Vec<[u8; 3]> = if over {
+                    vec![effect.colors()[0]]
+                } else {
+                    Vec::new()
+                };
+                colors.extend((0..per_lane).map(|j| palette[(lane + j) % palette.len()]));
+                Effect {
+                    colors,
+                    ..effect.clone()
+                }
+            })
+            .collect();
+        let count = (per_lane * 2 * lane_len).max(2);
+        let frames = (0..count)
+            .map(|n| {
+                let phase = n as f32 / count as f32;
+                lane_effects
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(lane, e)| e.drizzle_track(lane_len, lane, phase))
+                    .collect()
+            })
+            .collect();
+        let frames = Frames {
+            frames,
+            timing: RgbPlaybackTiming {
+                interval_hundredths: (u64::from(lane_effects[0].period_ms()) * 160 / count as u64)
+                    as u32,
+                ..Default::default()
+            },
+        };
+        let fits = frames
+            .compressed_len()
+            .is_ok_and(|len| len <= STRIMER_DRIZZLE_BUDGET);
+        best = Some(frames);
+        if fits {
+            break;
+        }
+    }
+    best
 }
+
+/// Strimer uploads near the 3 KB limit often go unconfirmed and get cut down, so drizzles
+/// aim lower.
+const STRIMER_DRIZZLE_BUDGET: usize = 2048;
 
 /// Duel on a Strimer, which L-Connect doesn't have there (see [`duel_frames`]).
 fn strimer_duel(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
@@ -1695,6 +1737,33 @@ mod tests {
         assert!(frames.compressed_len().unwrap() < 3 * 1024);
         let lit = |f: &Vec<[u8; 3]>| f[..22].iter().filter(|c| **c != [0, 0, 0]).count();
         assert!(frames.frames.iter().map(lit).max().unwrap() >= 10);
+    }
+
+    #[test]
+    fn a_colorful_strimer_drizzle_keeps_its_motion_and_fits() {
+        let strimer = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            led_count: 116,
+            fan_count: 0,
+            ..sl_v4(1)
+        };
+        let lighting = Lighting::whole(Effect {
+            kind: EffectKind::DrizzleOver,
+            colors: vec![
+                [255, 255, 255],
+                [255, 0, 0],
+                [0, 255, 0],
+                [0, 0, 255],
+                [255, 0, 255],
+            ],
+            trail: Some(12),
+            ..Effect::default()
+        });
+        let lane_len = 116 / lane_count(Some(strimer));
+        let frames = strimer_drizzle(&lighting, strimer).unwrap();
+        let len = frames.compressed_len().unwrap();
+        assert!(len <= STRIMER_DRIZZLE_BUDGET, "{len}");
+        assert_eq!(frames.frames.len() % (2 * lane_len), 0);
     }
 
     #[test]
