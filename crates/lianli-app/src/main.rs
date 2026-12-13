@@ -2288,8 +2288,13 @@ fn watch_openrgb_devices(engine: &Arc<Engine>, openrgb: &Arc<OpenRgb>) {
                     && rescanned_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(90));
                 if config.manage_openrgb && lost_for >= Duration::from_secs(15) && may_restart {
                     host_started_at = Some(Instant::now());
-                    if let Err(e) = openrgb_host::start() {
-                        tracing::warn!("starting OpenRGB again: {e:#}");
+                    // it may still be running but hung, which a plain start leaves alone
+                    tracing::warn!(
+                        "OpenRGB hasn't answered for {}s; restarting it",
+                        lost_for.as_secs()
+                    );
+                    if let Err(e) = openrgb_host::restart() {
+                        tracing::warn!("restarting OpenRGB: {e:#}");
                     }
                 }
                 tracing::debug!("reconnecting to OpenRGB: {e:#}");
