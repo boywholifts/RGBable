@@ -843,11 +843,13 @@ fn aurora(colors: &[[u8; 3]], t: f32, p: f32) -> [u8; 3] {
 }
 
 const DRIZZLE_TAIL: [f32; 5] = [1.0, 0.5, 0.125, 0.03, 0.0];
+/// Drizzle on color's drops leave a longer trail, fading into the background over 8 LEDs.
+const LONG_TAIL: [f32; 9] = [1.0, 0.85, 0.7, 0.55, 0.42, 0.3, 0.19, 0.09, 0.0];
 
 /// L-Connect's Drizzling: pairs of short drops run along each zone with a lane-length gap
 /// after them. Each pair takes the next color, and zones start at different points.
 fn drizzle(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> [u8; 3] {
-    let (color, level) = drizzle_drop(colors, t, p, count, zone);
+    let (color, level) = drizzle_drop(colors, t, p, count, zone, &DRIZZLE_TAIL);
     dim(color, level)
 }
 
@@ -859,7 +861,7 @@ fn drizzle_over(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -
     } else {
         colors
     };
-    let (drop, level) = drizzle_drop(drops, t, p, count, zone);
+    let (drop, level) = drizzle_drop(drops, t, p, count, zone, &LONG_TAIL);
     std::array::from_fn(|c| {
         let (b, d) = (f32::from(background[c]), f32::from(drop[c]));
         (b + (d - b) * level).round() as u8
@@ -867,7 +869,14 @@ fn drizzle_over(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -
 }
 
 /// The drop color at this LED and how strongly it shows (0 to 1).
-fn drizzle_drop(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> ([u8; 3], f32) {
+fn drizzle_drop(
+    colors: &[[u8; 3]],
+    t: f32,
+    p: f32,
+    count: usize,
+    zone: usize,
+    shape: &[f32],
+) -> ([u8; 3], f32) {
     let length = count.max(1) as f32;
     let cycle = length * 2.0;
     let offset = (hash(zone) as usize % count.max(1)) as f32;
@@ -876,11 +885,11 @@ fn drizzle_drop(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -
     let pattern = along.rem_euclid(cycle);
     let second = (length / 2.0).ceil();
     let tail = |d: f32| {
-        if !(0.0..4.0).contains(&d) {
+        if !(0.0..(shape.len() - 1) as f32).contains(&d) {
             return 0.0;
         }
         let i = d as usize;
-        DRIZZLE_TAIL[i] + (DRIZZLE_TAIL[i + 1] - DRIZZLE_TAIL[i]) * d.fract()
+        shape[i] + (shape[i + 1] - shape[i]) * d.fract()
     };
     let level = tail(pattern).max(tail(pattern - second));
     let drop = (along / cycle).floor() as i64 + zone as i64;
