@@ -826,6 +826,12 @@ impl Engine {
                 .spawn(move || rf_heartbeat(&wireless))?;
         }
         {
+            let wireless = wireless.clone();
+            thread::Builder::new()
+                .name("rf-channel".into())
+                .spawn(move || rf_channel_supervisor(&wireless))?;
+        }
+        {
             let engine = self.clone();
             thread::Builder::new()
                 .name("rgb-writer".into())
@@ -2565,6 +2571,34 @@ fn rf_heartbeat(wireless: &WirelessController) {
             }
         }
         thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Moves this PC's wireless off a channel another Lian Li dongle in range also uses, so two
+/// PCs in one room don't share one. Every dongle sorts the masters it hears the same way and
+/// takes its own slot (8, 12, 16…), so neighbours spread out without talking to each other;
+/// the fans are told to follow. A clash has to last 15 s, so a neighbour that's only briefly
+/// on reshuffles nothing. A channel picked by hand (odd) is left alone.
+fn rf_channel_supervisor(wireless: &WirelessController) {
+    let mut streak: Option<(u8, u8)> = None;
+    loop {
+        thread::sleep(Duration::from_secs(5));
+        let Some(target) = wireless.arbitration_target() else {
+            streak = None;
+            continue;
+        };
+        let seen = match streak {
+            Some((t, n)) if t == target => n + 1,
+            _ => 1,
+        };
+        streak = Some((target, seen));
+        if seen < 3 {
+            continue;
+        }
+        streak = None;
+        if let Err(e) = wireless.switch_channel(target) {
+            warn!("moving the wireless to channel {target}: {e:#}");
+        }
     }
 }
 
