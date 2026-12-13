@@ -118,6 +118,10 @@ pub struct Effect {
     /// Name of a saved custom effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// How many LEDs a drizzle drop's trail fades over; none keeps the effect's own (Lian
+    /// Li's short one for Drizzle, which the Strimers then play themselves).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -172,6 +176,7 @@ impl Default for Effect {
             name: None,
             span: None,
             turn: None,
+            trail: None,
         }
     }
 }
@@ -457,6 +462,7 @@ impl Effect {
     pub fn drizzle_track(&self, len: usize, zone: usize, phase: f32) -> Vec<[u8; 3]> {
         let colors = self.colors();
         let over = self.kind == EffectKind::DrizzleOver;
+        let shape = self.drizzle_shape();
         (0..len)
             .map(|i| {
                 let mut p = i as f32 / len.max(1) as f32;
@@ -465,13 +471,22 @@ impl Effect {
                 }
                 let t = phase.rem_euclid(1.0);
                 let color = if over {
-                    drizzle_over(colors, t, p, len, zone)
+                    drizzle_over(colors, t, p, len, zone, &shape)
                 } else {
-                    drizzle(colors, t, p, len, zone)
+                    drizzle(colors, t, p, len, zone, &shape)
                 };
                 scale(color, self.brightness)
             })
             .collect()
+    }
+
+    /// The trail a drizzle's drops leave.
+    pub fn drizzle_shape(&self) -> Vec<f32> {
+        match (self.trail, self.kind) {
+            (Some(leds), _) => trail_shape(leds),
+            (None, EffectKind::DrizzleOver) => trail_shape(DEFAULT_LONG_TRAIL),
+            _ => DRIZZLE_TAIL.to_vec(),
+        }
     }
 
     /// How many drop colors a drizzle has (Drizzle on color keeps its first for the background).
@@ -527,6 +542,7 @@ impl Effect {
         let (start, len) = span.map_or((0.0, 1.0), |s| (s.start(), s.len()));
         let mut out = Vec::with_capacity(zones.iter().sum());
         let mut led_index = 0usize;
+        let shape = self.drizzle_shape();
         for (zone, &count) in zones.iter().enumerate() {
             let coarse = matches!(self.kind, EffectKind::Fire | EffectKind::Aurora);
             let strip_leds = (count as f32 / len).round().max(1.0) as usize;
@@ -564,8 +580,10 @@ impl Effect {
                     EffectKind::StarryNight => starry_night(colors, phase, led_index),
                     EffectKind::Aurora => aurora(colors, phase, p),
                     EffectKind::Police => police(colors, phase, p),
-                    EffectKind::Drizzle => drizzle(colors, phase, p, strip_leds, zone),
-                    EffectKind::DrizzleOver => drizzle_over(colors, phase, p, strip_leds, zone),
+                    EffectKind::Drizzle => drizzle(colors, phase, p, strip_leds, zone, &shape),
+                    EffectKind::DrizzleOver => {
+                        drizzle_over(colors, phase, p, strip_leds, zone, &shape)
+                    }
                     EffectKind::KeyWave
                     | EffectKind::KeyRipple
                     | EffectKind::KeyRain
@@ -843,25 +861,48 @@ fn aurora(colors: &[[u8; 3]], t: f32, p: f32) -> [u8; 3] {
 }
 
 const DRIZZLE_TAIL: [f32; 5] = [1.0, 0.5, 0.125, 0.03, 0.0];
-/// Drizzle on color's drops leave a longer trail, fading into the background over 8 LEDs.
-const LONG_TAIL: [f32; 9] = [1.0, 0.85, 0.7, 0.55, 0.42, 0.3, 0.19, 0.09, 0.0];
+/// Drizzle on color's trail unless set otherwise.
+const DEFAULT_LONG_TRAIL: u8 = 8;
+pub const MAX_TRAIL: u8 = 12;
+
+/// A drop's brightness along its trail, one entry per LED from the head, ending at 0.
+fn trail_shape(leds: u8) -> Vec<f32> {
+    let leds = leds.clamp(1, MAX_TRAIL);
+    (0..=leds)
+        .map(|d| (1.0 - f32::from(d) / f32::from(leds)).powf(1.5))
+        .collect()
+}
 
 /// L-Connect's Drizzling: pairs of short drops run along each zone with a lane-length gap
 /// after them. Each pair takes the next color, and zones start at different points.
-fn drizzle(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> [u8; 3] {
-    let (color, level) = drizzle_drop(colors, t, p, count, zone, &DRIZZLE_TAIL);
+fn drizzle(
+    colors: &[[u8; 3]],
+    t: f32,
+    p: f32,
+    count: usize,
+    zone: usize,
+    shape: &[f32],
+) -> [u8; 3] {
+    let (color, level) = drizzle_drop(colors, t, p, count, zone, shape);
     dim(color, level)
 }
 
 /// Drizzle over the first color: the drops fade into the background rather than to black.
-fn drizzle_over(colors: &[[u8; 3]], t: f32, p: f32, count: usize, zone: usize) -> [u8; 3] {
+fn drizzle_over(
+    colors: &[[u8; 3]],
+    t: f32,
+    p: f32,
+    count: usize,
+    zone: usize,
+    shape: &[f32],
+) -> [u8; 3] {
     let background = colors[0];
     let drops = if colors.len() > 1 {
         &colors[1..]
     } else {
         colors
     };
-    let (drop, level) = drizzle_drop(drops, t, p, count, zone, &LONG_TAIL);
+    let (drop, level) = drizzle_drop(drops, t, p, count, zone, shape);
     std::array::from_fn(|c| {
         let (b, d) = (f32::from(background[c]), f32::from(drop[c]));
         (b + (d - b) * level).round() as u8

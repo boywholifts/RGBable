@@ -438,7 +438,7 @@ $("#group-new").addEventListener("click", () =>
 
 // ---------------------------------------------------------------- effect panel
 
-const drawer = { open: false, target: null, category: "basic", kind: "static", mode: null, custom: null, side: "both", laneMode: false, picked: [], colors: ["#8000ff"], speed: 3, brightness: 100, reverse: false, direction: null };
+const drawer = { open: false, target: null, category: "basic", kind: "static", mode: null, custom: null, side: "both", laneMode: false, picked: [], colors: ["#8000ff"], speed: 3, brightness: 100, reverse: false, direction: null, trail: null };
 const drawerPreview = previewPlayer($("#d-preview"));
 
 function targetLights() {
@@ -482,6 +482,7 @@ function loadIntoDrawer(effect, color) {
   drawer.speed = effect ? effect.speed || 3 : 3;
   drawer.brightness = effect ? effect.brightness ?? 100 : 100;
   drawer.reverse = !!(effect && effect.reverse);
+  drawer.trail = effect && effect.trail ? effect.trail : null;
   drawer.direction = effect && effect.direction ? effect.direction : null;
   drawer.category = categoryOf(effect);
   // a plain color is saved with its brightness mixed in (white at 20% is stored as dark
@@ -551,7 +552,7 @@ function drawerControls() {
     return { colors: m.per_fan_colors ? 4 : m.max_colors, speed: m.speed, directions: m.directions, reverse: false, hint: m.per_fan_colors ? "Each fan takes the next color." : "" };
   }
   const info = kindInfo(drawer.kind);
-  return { colors: info.colors, speed: drawer.kind !== "static", directions: [], reverse: !!info.reverse, hint: info.hint || "" };
+  return { colors: info.colors, speed: drawer.kind !== "static", directions: [], reverse: !!info.reverse, trail: info.trail || null, hint: info.hint || "" };
 }
 
 function drawerEffect() {
@@ -568,6 +569,7 @@ function drawerEffect() {
     side: drawer.side,
     lane: drawer.laneMode ? drawer.picked[0] || null : null,
   };
+  if (c.trail && drawer.trail) effect.trail = drawer.trail;
   if (drawer.kind === "lianli") {
     effect.mode = drawer.mode;
     if (c.directions.length) effect.direction = drawer.direction && c.directions.includes(drawer.direction) ? drawer.direction : c.directions[0];
@@ -629,6 +631,7 @@ function renderTiles() {
     const cat = CATEGORIES.find((c) => c.id === category);
     items = cat.kinds.map((id) =>
       tile(kindInfo(id).label, drawer.kind === id, () => {
+        if (drawer.kind !== id) drawer.trail = null;
         drawer.kind = id;
         drawer.mode = null;
         drawer.custom = null;
@@ -908,6 +911,19 @@ function renderDrawer() {
     dir.value = c.directions.includes(drawer.direction) ? drawer.direction : c.directions[0];
     dir.addEventListener("change", () => { drawer.direction = dir.value; schedulePreview(); });
     settings.append(el("label", { class: "setting" }, [el("span", { class: "fx-label" }, "Direction"), dir]));
+  }
+  if (c.trail) {
+    const value = drawer.trail || c.trail.default;
+    const trail = el("input", { type: "range", min: c.trail.min, max: 12, value });
+    const shown = (v) => (v === 0 ? "Lian Li's" : `${v} LEDs`);
+    const trailVal = el("span", { class: "muted small" }, shown(value));
+    trail.addEventListener("input", () => {
+      const v = Number(trail.value);
+      drawer.trail = v === 0 ? null : v;
+      trailVal.textContent = shown(v);
+      schedulePreview();
+    });
+    settings.append(el("label", { class: "setting" }, [el("span", { class: "fx-label" }, "Trail"), trail, trailVal]));
   }
   if (c.reverse) {
     const rev = el("input", { type: "checkbox" });

@@ -925,8 +925,12 @@ fn native_versions(lighting: &Lighting, profile: RgbRenderProfile) -> Lighting {
         .collect();
     let swap = |e: &Option<Effect>| {
         e.clone().map(|e| match lianli_twin(e.kind) {
+            // a drizzle with its own trail is drawn by RGBable; the Strimers' own can't do it
             Some(mode)
-                if modes.contains(&mode) && e.travel_span().is_none() && e.turn.is_none() =>
+                if modes.contains(&mode)
+                    && e.travel_span().is_none()
+                    && e.turn.is_none()
+                    && e.trail.is_none() =>
             {
                 Effect {
                     kind: EffectKind::Lianli,
@@ -1023,7 +1027,7 @@ fn fan_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames>
     })
 }
 
-/// Drizzle on color on a Strimer: each lane is its own track and starts at its own point,
+/// Drizzle on color, or Drizzle with its own trail, on a Strimer: each lane is its own track and starts at its own point,
 /// so drops come down the lanes at different times the way the Strimers' own Drizzling does,
 /// rather than in a line across them.
 fn strimer_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
@@ -1031,7 +1035,10 @@ fn strimer_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Fra
     let effect = lighting.primary()?;
     if lanes == 0
         || lighting.lanes.iter().flatten().any(|e| e != effect)
-        || effect.generic().kind != EffectKind::DrizzleOver
+        || !matches!(
+            effect.generic().kind,
+            EffectKind::Drizzle | EffectKind::DrizzleOver
+        )
         || effect.travel_span().is_some()
         || effect.turn.is_some()
     {
@@ -1656,6 +1663,38 @@ mod tests {
             "{}",
             frames.compressed_len().unwrap()
         );
+    }
+
+    #[test]
+    fn drizzle_with_its_own_trail_is_drawn_lane_by_lane_on_a_strimer() {
+        let strimer = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            led_count: 132,
+            fan_count: 0,
+            ..sl_v4(1)
+        };
+        let drizzle = Effect {
+            kind: EffectKind::Drizzle,
+            colors: vec![[255, 0, 0], [0, 0, 255]],
+            ..Effect::default()
+        };
+        // Lian Li's own trail: the Strimer plays its built-in Drizzling
+        assert_eq!(
+            native_versions(&Lighting::whole(drizzle.clone()), strimer)
+                .primary()
+                .unwrap()
+                .kind,
+            EffectKind::Lianli
+        );
+        let long = Lighting::whole(Effect {
+            trail: Some(10),
+            ..drizzle
+        });
+        assert_eq!(native_versions(&long, strimer), long);
+        let frames = strimer_drizzle(&long, strimer).unwrap();
+        assert!(frames.compressed_len().unwrap() < 3 * 1024);
+        let lit = |f: &Vec<[u8; 3]>| f[..22].iter().filter(|c| **c != [0, 0, 0]).count();
+        assert!(frames.frames.iter().map(lit).max().unwrap() >= 10);
     }
 
     #[test]
