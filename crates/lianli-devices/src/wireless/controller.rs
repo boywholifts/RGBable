@@ -412,7 +412,9 @@ impl WirelessController {
             let mut consecutive_successes = 0u32;
             let mut total_resets = 0u32;
             let mut last_retarget = Instant::now();
+            let mut waiting_for_receiver = false;
             const MAX_RESETS: u32 = 3;
+            const RECEIVER_RECHECK: Duration = Duration::from_secs(3);
             while !stop_flag.load(Ordering::SeqCst) {
                 if let Err(err) = poll_and_discover(
                     &rx,
@@ -434,14 +436,21 @@ impl WirelessController {
                         debug!("RX polling ({consecutive_errors}): {err:#}, continuing");
                     }
                     if consecutive_errors >= 5 {
-                        total_resets += 1;
-                        if total_resets > MAX_RESETS {
-                            error!(
-                                "RX polling still failing after {MAX_RESETS} TX resets, \
-                                 stopping wireless polling"
-                            );
-                            break;
+                        // Unplugged or wedged: resets didn't help, so keep checking slowly
+                        // rather than giving up, and pick the receiver up when it's back.
+                        if total_resets >= MAX_RESETS {
+                            if !waiting_for_receiver {
+                                error!(
+                                    "RX polling still failing after {MAX_RESETS} TX resets; \
+                                     checking every {}s until the receiver answers",
+                                    RECEIVER_RECHECK.as_secs()
+                                );
+                                waiting_for_receiver = true;
+                            }
+                            wait_for_poll(&stop_flag, RECEIVER_RECHECK);
+                            continue;
                         }
+                        total_resets += 1;
                         warn!(
                             "5 consecutive RX errors, resetting the TX through the RX ({total_resets}/{MAX_RESETS})"
                         );
@@ -469,6 +478,10 @@ impl WirelessController {
                     };
                     wait_for_poll(&stop_flag, backoff);
                     continue;
+                }
+                if waiting_for_receiver {
+                    info!("wireless receiver answering again, resuming");
+                    waiting_for_receiver = false;
                 }
                 consecutive_errors = 0;
                 consecutive_successes += 1;

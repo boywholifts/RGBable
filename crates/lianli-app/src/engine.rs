@@ -1726,6 +1726,9 @@ impl Engine {
         }
         let mut states: BTreeMap<[u8; 6], State> = BTreeMap::new();
         let mut not_before: BTreeMap<[u8; 6], Instant> = BTreeMap::new();
+        // devices whose upload error was already logged, so an unplugged receiver
+        // isn't reported every second until it's back
+        let mut upload_error_said: BTreeMap<[u8; 6], String> = BTreeMap::new();
         // How far each device's effects had to be shrunk before it accepted them.
         let mut shrink: BTreeMap<[u8; 6], u8> = BTreeMap::new();
         let mut shrunk_at: BTreeMap<[u8; 6], Instant> = BTreeMap::new();
@@ -1832,13 +1835,19 @@ impl Engine {
                 }
 
                 match wireless.mb_rgb_ready_for_upload(&mac) {
-                    Ok(true) => {}
+                    Ok(true) => {
+                        upload_error_said.remove(&mac);
+                    }
                     Ok(false) => {
                         not_before.insert(mac, Instant::now() + MB_SYNC_WAIT);
                         continue;
                     }
                     Err(e) => {
-                        warn!("{}: preparing lighting upload: {e:#}", ctl.id);
+                        let message = format!("{e:#}");
+                        if upload_error_said.get(&mac) != Some(&message) {
+                            warn!("{}: preparing lighting upload: {message}", ctl.id);
+                            upload_error_said.insert(mac, message);
+                        }
                         not_before.insert(mac, Instant::now() + ERROR_BACKOFF);
                         continue;
                     }
