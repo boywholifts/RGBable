@@ -1162,6 +1162,46 @@ fn wireless_twinkle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Fr
     best
 }
 
+/// Ripple on a Strimer, from the middle of the cable out along and across the lanes, in
+/// the fans' timing and colors.
+fn strimer_ripple(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
+    // Lian Li's reaches the next lanes out once the middle ones have grown about 5 LEDs
+    // each way, so the lanes count as about that far apart
+    const LANE_GAP: f32 = 5.5;
+    const BUDGET: usize = 2048;
+    let lanes = lane_count(Some(profile));
+    let effect = lighting.primary()?;
+    if lanes == 0
+        || lighting.lanes.iter().flatten().any(|e| e != effect)
+        || effect.generic().kind != EffectKind::Ripple
+        || effect.travel_span().is_some()
+        || effect.turn.is_some()
+    {
+        return None;
+    }
+    let effect = effect.generic();
+    let lane_len = usize::from(profile.led_count) / lanes;
+    let mut best = None;
+    for count in [150usize, 120, 100, 75, 60, 48, 36] {
+        let count = count * effect.colors().len().max(2) / 2;
+        let frames = Frames {
+            frames: (0..count)
+                .map(|n| effect.ripple_lanes(lanes, lane_len, LANE_GAP, n as f32 / count as f32))
+                .collect(),
+            timing: RgbPlaybackTiming {
+                interval_hundredths: (u64::from(effect.period_ms()) * 160 / count as u64) as u32,
+                ..Default::default()
+            },
+        };
+        let fits = frames.compressed_len().is_ok_and(|len| len <= BUDGET);
+        best = Some(frames);
+        if fits {
+            break;
+        }
+    }
+    best
+}
+
 /// Duel on a Strimer, which L-Connect doesn't have there (see [`duel_frames`]).
 fn strimer_duel(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
     let lanes = lane_count(Some(profile));
@@ -1197,6 +1237,7 @@ pub fn wireless_frames(
     let twins = profile.map(|p| native_versions(lighting, p));
     if let Some((mut native, p)) = profile.and_then(|p| {
         wireless_twinkle(lighting, p)
+            .or_else(|| strimer_ripple(lighting, p))
             .or_else(|| lianli_frames(twins.as_ref().unwrap_or(lighting), base, p))
             .or_else(|| strimer_duel(lighting, p))
             .or_else(|| strimer_drizzle(lighting, p))
@@ -1896,7 +1937,7 @@ mod tests {
         let (fans, strip) = (render(sl_v4(3)), render(strimer));
         let loop_ms =
             |f: &Frames| f.frames.len() as u64 * u64::from(f.timing.interval_hundredths) / 160;
-        assert_eq!(loop_ms(&fans), loop_ms(&strip));
+        assert!(loop_ms(&fans).abs_diff(loop_ms(&strip)) <= 2);
         // the brightest LED's color at the same moments: the same ring, every color in turn
         let ring = |f: &Frames, at: f64| {
             let frame = &f.frames[(at * f.frames.len() as f64) as usize];
@@ -1925,6 +1966,39 @@ mod tests {
                 .map(|n| ring(&strip, (n as f64 + 0.3) / 4.0))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn strimer_ripple_starts_in_the_middle_lanes_and_reaches_the_outer_ones_later() {
+        let ripple = Effect {
+            kind: EffectKind::Ripple,
+            colors: vec![[255, 0, 255], [0, 255, 255]],
+            ..Effect::default()
+        };
+        let gpu = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            fan_count: 0,
+            led_count: 174,
+            right_attach: false,
+        };
+        let frames = strimer_ripple(&Lighting::whole(ripple), gpu).unwrap();
+        assert!(frames.compressed_len().unwrap() <= 2048);
+        assert!(frames.frames.len() >= 60, "{}", frames.frames.len());
+        // the first frame an LED lights up, for the middle of a middle lane and an outer one
+        let lit_at = |led: usize| {
+            frames
+                .frames
+                .iter()
+                .position(|f| f[led].iter().any(|&v| v > 100))
+                .unwrap()
+        };
+        let middle = |lane: usize| lane * 29 + 14;
+        assert!(lit_at(middle(2)) < lit_at(middle(0)));
+        assert_eq!(lit_at(middle(2)), lit_at(middle(3)));
+        assert_eq!(lit_at(middle(0)), lit_at(middle(5)));
+        // along a lane it spreads both ways from the middle
+        assert!(lit_at(middle(2)) < lit_at(2 * 29));
+        assert_eq!(lit_at(2 * 29 + 4), lit_at(2 * 29 + 24));
     }
 
     #[test]

@@ -475,6 +475,31 @@ impl Effect {
             .collect()
     }
 
+    /// Ripple on a Strimer, spreading from the middle of the cable in both directions:
+    /// along the lanes and out across them to the outer lanes, as Lian Li's own does.
+    /// `lane_gap` is the distance between lanes in LEDs.
+    pub fn ripple_lanes(
+        &self,
+        lanes: usize,
+        lane_len: usize,
+        lane_gap: f32,
+        phase: f32,
+    ) -> Vec<[u8; 3]> {
+        let colors = self.colors();
+        let along = |i: usize| i as f32 - (lane_len as f32 - 1.0) / 2.0;
+        let across = |lane: usize| (lane as f32 - (lanes as f32 - 1.0) / 2.0) * lane_gap;
+        let farthest = along(0).hypot(across(0)).max(1.0);
+        (0..lanes * lane_len)
+            .map(|n| {
+                let distance = along(n % lane_len).hypot(across(n / lane_len)) / farthest;
+                // four steps of brightness: the fades compress far better, so more frames fit
+                let lit = ripple_at(colors, phase.rem_euclid(1.0), distance)
+                    .map(|v| ((u32::from(v) * 3 + 127) / 255 * 85) as u8);
+                scale(lit, self.brightness)
+            })
+            .collect()
+    }
+
     pub fn drizzle_track(&self, len: usize, zone: usize, phase: f32) -> Vec<[u8; 3]> {
         let colors = self.colors();
         let over = self.kind == EffectKind::DrizzleOver;
@@ -849,7 +874,11 @@ fn fill(colors: &[[u8; 3]], t: f32, p: f32) -> [u8; 3] {
 /// Rings spreading out from the middle; each ring takes the next color.
 /// One ring per color each loop, so every color gets its turn.
 fn ripple(colors: &[[u8; 3]], t: f32, x: f32) -> [u8; 3] {
-    let distance = (x - 0.5).abs() * 2.0;
+    ripple_at(colors, t, (x - 0.5).abs() * 2.0)
+}
+
+/// A ring at `distance` from the middle (0 the middle, 1 the farthest LED).
+fn ripple_at(colors: &[[u8; 3]], t: f32, distance: f32) -> [u8; 3] {
     let rings = t * colors.len().max(2) as f32;
     let radius = rings.fract() * 1.3;
     dim(
