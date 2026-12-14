@@ -384,6 +384,16 @@ $("#oled-gpu").addEventListener("change", (e) =>
 // one is under way just change the target, and the screen goes on to it afterwards.
 const screenPos = { position: null, target: null, moving: false, calibrating: false };
 
+/// The values on the sliders, and the drawn screen moved to match: up and down for height,
+/// turned toward the left for tilt.
+function showPosition() {
+  const lift = Number($("#lift").value);
+  const tilt = Number($("#tilt").value);
+  $("#lift-value").textContent = `${lift > 0 ? "+" : ""}${lift} mm`;
+  $("#tilt-value").textContent = `${tilt}°`;
+  $("#pos-screen").style.transform = `translateY(${-lift * 3.5}px) rotateY(${-tilt}deg)`;
+}
+
 function renderScreenPosition() {
   const p = screenPos.target || screenPos.position;
   $(".pos-rows").classList.toggle("disabled", !screenPos.position || screenPos.calibrating);
@@ -392,8 +402,7 @@ function renderScreenPosition() {
     $("#lift").value = String(p.lift_mm);
     $("#tilt").value = String(p.tilt_deg);
   }
-  $("#lift-value").textContent = `${$("#lift").value > 0 ? "+" : ""}${$("#lift").value} mm`;
-  $("#tilt-value").textContent = `${$("#tilt").value}°`;
+  showPosition();
   $("#pos-note").textContent = screenPos.calibrating
     ? "Calibrating…"
     : screenPos.moving
@@ -460,12 +469,8 @@ $("#pos-calibrate").addEventListener("click", async () => {
     renderScreenPosition();
   }
 });
-$("#lift").addEventListener("input", () => {
-  $("#lift-value").textContent = `${$("#lift").value > 0 ? "+" : ""}${$("#lift").value} mm`;
-});
-$("#tilt").addEventListener("input", () => {
-  $("#tilt-value").textContent = `${$("#tilt").value}°`;
-});
+$("#lift").addEventListener("input", showPosition);
+$("#tilt").addEventListener("input", showPosition);
 $("#lift").addEventListener("change", () => aimed() && moveTo(Number($("#lift").value), aimed().tilt_deg));
 $("#tilt").addEventListener("change", () => aimed() && moveTo(aimed().lift_mm, Number($("#tilt").value)));
 $("#lift-up").addEventListener("click", () => aimed() && moveTo(aimed().lift_mm + 2, aimed().tilt_deg));
