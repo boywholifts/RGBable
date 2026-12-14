@@ -2,7 +2,7 @@
 //! pump telemetry and the OLED video loop. Runs on background threads; the UI
 //! talks to it through `Engine`'s methods.
 
-use crate::effects::{Effect, Side};
+use crate::effects::{Effect, EffectKind, Side};
 use crate::fans::{self, Decision, FanMode, FanProfile, PumpMode};
 use crate::oled_modules::{self, ModuleKind, OledModule, Readings};
 use crate::render::{self, Lighting};
@@ -261,7 +261,13 @@ impl DeviceConfig {
     /// its start-times delay for when it leaves.
     pub fn start_delay(&self) -> u32 {
         let chained = |s: &Option<crate::effects::Span>| s.is_some_and(|s| s.len < 1000);
-        if chained(&self.span) || chained(&self.turn) {
+        // a fill or scanner offset per device just plays on each one on its own, which
+        // breaks it up: they play together or flow through
+        let whole = [&self.effect, &self.outer_effect]
+            .into_iter()
+            .flatten()
+            .any(|e| matches!(e.generic().kind, EffectKind::Fill | EffectKind::Scanner));
+        if chained(&self.span) || chained(&self.turn) || whole {
             0
         } else {
             self.delay_ms

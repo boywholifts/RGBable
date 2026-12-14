@@ -11,6 +11,9 @@
 const seq = { group: "all", items: [], dirty: false, step: 300, auto: false, mode: "delays", speed: 3, key: "" };
 
 const isAnimated = (l) => [l.effect, l.outer_effect].some((e) => e && e.kind !== "static");
+// Fill and Scanner fall apart when each device plays them at its own time: they play
+// together or flow through
+const noStartTime = (l) => [l.effect, l.outer_effect].some((e) => e && ["fill", "scanner"].includes(e.kind));
 const multiZone = (l) => /fans$/.test(l.kind) || l.kind === "Strimer" || (l.zones && l.zones.length > 1);
 const partial = (span) => span && span.len < 1000;
 
@@ -30,7 +33,8 @@ function seqLights(o) {
       sub: `${l.kind === "header" ? "ARGB header" : l.kind} · ${effectSummary(l)}`,
       color: l.color ? rgbToHex(l.color) : "#444",
       animated: isAnimated(l),
-      delay: l.delay_ms || 0,
+      fills: noStartTime(l),
+      delay: noStartTime(l) ? 0 : l.delay_ms || 0,
       reversed: [l.effect, l.outer_effect].some((e) => e && e.reverse && e.kind !== "static"),
       speed: [l.effect, l.outer_effect].find((e) => e && e.kind !== "static")?.speed || 3,
       across: !!l.span && l.span.len >= 1000,
@@ -73,7 +77,7 @@ function renderSequence(o, force) {
 function spaceEvenly() {
   if (seq.mode !== "delays") return;
   let n = 0;
-  for (const item of seq.items) item.delay = item.animated ? n++ * seq.step : 0;
+  for (const item of seq.items) item.delay = item.animated && !item.fills ? n++ * seq.step : 0;
 }
 
 function changed() {
@@ -153,7 +157,11 @@ function drawSequence() {
   let dragged = null;
   list.replaceChildren(...seq.items.map((item, index) => {
     const input = el("input", { type: "number", class: "text num", min: 0, max: 10000, step: 50, value: item.delay });
-    input.disabled = !item.animated || seq.mode !== "delays";
+    input.disabled = !item.animated || item.fills || seq.mode !== "delays";
+    if (item.fills) {
+      input.value = 0;
+      input.title = "This effect plays together or flows through the devices: with start times each device would play it on its own";
+    }
     input.addEventListener("change", () => {
       item.delay = Math.max(0, Math.min(10000, Math.round(Number(input.value) || 0)));
       changed();
@@ -211,11 +219,12 @@ function drawSequence() {
       segment.style.background = item.color;
       track.append(segment);
     } else {
-      const marker = el("div", { class: "seq-marker" + (item.animated ? " movable" : ""), title: item.animated ? "Drag to set the delay" : "" });
+      const movable = item.animated && !item.fills;
+      const marker = el("div", { class: "seq-marker" + (movable ? " movable" : ""), title: movable ? "Drag to set the delay" : item.fills ? "This effect starts with the top device" : "" });
       marker.style.left = `${(item.delay / range) * 100}%`;
       marker.style.background = item.color;
       marker.style.boxShadow = `0 0 10px ${item.color}`;
-      if (item.animated) draggableMarker(marker, track, item, range, input);
+      if (movable) draggableMarker(marker, track, item, range, input);
       track.append(marker);
     }
 

@@ -412,6 +412,12 @@ impl Effect {
         if let Some(share) = self.chain_share() {
             const CHAIN_MS: f32 = 3000.0;
             let factor = [2.0, 1.4, 1.0, 0.7, 0.5][usize::from(self.speed.clamp(1, 5) - 1)];
+            // except a fill, which has to fill every device in turn at the pace it fills
+            // one, or it races through them
+            if self.generic().kind == EffectKind::Fill {
+                let colors = self.generic().colors().len() as f32;
+                return (CHAIN_MS * factor * colors * devices_in(share)).round() as u32;
+            }
             return (CHAIN_MS * factor / stretch(share)).round() as u32;
         }
         if self.kind == EffectKind::Lianli {
@@ -442,7 +448,7 @@ impl Effect {
             EffectKind::Ripple => 1500 * self.colors().len().max(2) as u32,
             EffectKind::StarryNight => 4000,
             EffectKind::Aurora => 8000,
-            EffectKind::Police => 1600,
+            EffectKind::Police => 2400,
             EffectKind::Drizzle => 2400 * self.colors().len() as u32,
             EffectKind::DrizzleOver => 2400 * self.drizzle_drops() as u32,
             EffectKind::KeyWave => 4000,
@@ -660,8 +666,12 @@ impl Effect {
 /// are equal slots rounded to thousandths (66 or 67 of 1000 for 15 devices), so the slot
 /// count is what decides: every device then has the very same loop length and stays in step.
 fn stretch(share: f32) -> f32 {
-    let slots = (1.0 / share.max(0.001)).round().max(1.0);
-    (1.0 / slots).sqrt()
+    (1.0 / devices_in(share)).sqrt()
+}
+
+/// How many devices share a chain when this one has `share` of it.
+fn devices_in(share: f32) -> f32 {
+    (1.0 / share.max(0.001)).round().max(1.0)
 }
 
 fn scale(color: [u8; 3], percent: u8) -> [u8; 3] {
@@ -984,9 +994,11 @@ fn drizzle_drop(
 }
 
 /// Two halves flashing twice each, in turn.
+/// Three flashes on one side, then three on the other: at normal speed each flash is
+/// 400 ms apart, slow enough to read as flashing rather than flicker.
 fn police(colors: &[[u8; 3]], t: f32, p: f32) -> [u8; 3] {
     let side = (t * 2.0) as usize % 2;
-    let on = (t * 8.0).fract() < 0.4;
+    let on = (t * 6.0).fract() < 0.5;
     let in_half = if side == 0 { p < 0.5 } else { p >= 0.5 };
     if on && in_half {
         colors[side % colors.len()]
@@ -998,6 +1010,21 @@ fn police(colors: &[[u8; 3]], t: f32, p: f32) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fill_flowing_through_seven_devices_fills_each_at_its_own_pace() {
+        let alone = effect(EffectKind::Fill, &[[255, 0, 0]]);
+        let in_chain = |kind| Effect {
+            span: Some(Span { start: 0, len: 143 }),
+            ..effect(kind, &[[255, 0, 0]])
+        };
+        assert_eq!(
+            in_chain(EffectKind::Fill).period_ms(),
+            alone.period_ms() * 7
+        );
+        // the rest of the chain keeps its shared loop
+        assert_eq!(in_chain(EffectKind::Meteor).period_ms(), 7937);
+    }
 
     fn effect(kind: EffectKind, colors: &[[u8; 3]]) -> Effect {
         Effect {

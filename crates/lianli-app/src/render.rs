@@ -900,6 +900,8 @@ fn from_both_ends(ring: &[[u8; 3]], leds: usize, level: f32) -> Vec<[u8; 3]> {
 /// The L-Connect effect that looks the same as an RGBable one. The effect list shows each of
 /// these once; a device that has the Lian Li version plays that, which is drawn by L-Connect's
 /// own renderer and makes a smaller upload.
+// No Runway: Lian Li's is a few dots creeping over a lit background, nothing like RGBable's
+// blocks running along, so it read as doing nothing.
 fn lianli_twin(kind: EffectKind) -> Option<lianli_shared::rgb::RgbMode> {
     use lianli_shared::rgb::RgbMode;
     Some(match kind {
@@ -908,7 +910,6 @@ fn lianli_twin(kind: EffectKind) -> Option<lianli_shared::rgb::RgbMode> {
         EffectKind::Breathing => RgbMode::Breathing,
         EffectKind::ColorCycle => RgbMode::ColorCycle,
         EffectKind::Meteor => RgbMode::Meteor,
-        EffectKind::Runway => RgbMode::Runway,
         EffectKind::Ripple => RgbMode::Ripple,
         EffectKind::Twinkle => RgbMode::Twinkle,
         EffectKind::Drizzle => RgbMode::Drizzling,
@@ -1999,6 +2000,39 @@ mod tests {
         // along a lane it spreads both ways from the middle
         assert!(lit_at(middle(2)) < lit_at(2 * 29));
         assert_eq!(lit_at(2 * 29 + 4), lit_at(2 * 29 + 24));
+    }
+
+    #[test]
+    fn runway_on_wireless_fans_runs_rgbables_blocks_on_every_fan() {
+        let runway = Effect {
+            kind: EffectKind::Runway,
+            colors: vec![[255, 0, 255], [0, 255, 255]],
+            ..Effect::default()
+        };
+        let p = sl_v4(3);
+        let base = vec![[0u8; 3]; 156];
+        let f = wireless_frames(
+            &Lighting::whole(runway),
+            &base,
+            &[52, 52, 52],
+            Some(p),
+            2900,
+            2000,
+            20,
+        )
+        .unwrap();
+        assert!(f.frames.len() >= 10);
+        // each fan's LEDs sit in 26 slots of the first 78
+        for fan in 0..3 {
+            let lit = |fr: &Vec<[u8; 3]>| {
+                fr[fan * 26..(fan + 1) * 26]
+                    .iter()
+                    .any(|c| c.iter().any(|&v| v > 30))
+            };
+            assert!(f.frames.iter().all(lit));
+        }
+        // the blocks move: an LED changes color during the loop
+        assert!(f.frames.iter().any(|fr| fr[0] != f.frames[0][0]));
     }
 
     #[test]
