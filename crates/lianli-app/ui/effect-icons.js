@@ -162,6 +162,199 @@ const EFFECT_ICONS = {
       }
     },
   },
+  static: {
+    still: 0,
+    draw(g, t) {
+      const glow = 0.85 + 0.15 * Math.sin(t * 9);
+      for (let y = 0; y < 12; y++) {
+        for (let x = 1; x < 15; x++) {
+          const d = Math.hypot(x - 7.5, y - 5.5);
+          if (d > 4.6 && d < 7) iconPx(g, x, y, `rgba(255,214,120,${(0.32 * (7 - d) / 2.4) * glow})`);
+        }
+      }
+      iconSprite(g, ["....aaaa....", "...abbbba...", "..abbccbba..", "..abccccba..", "..abbccbba..", "...abbbba...", "....abba....", "....dddd....", "....eeee....", "....dddd....", ".....ee....."], {
+        a: "#ffe9a8",
+        b: `hsl(45,100%,${62 + glow * 8}%)`,
+        c: "#fffbe6",
+        d: "#8a8299",
+        e: "#5e5770",
+      }, 2, 1);
+    },
+  },
+  strobe: {
+    still: 0.02,
+    draw(g, t) {
+      const on = (t * 5) % 1 < 0.22;
+      iconSprite(g, [".....aaaa.......", "aaaaaaaaaaaaaaa.", "abbbbbbbbbbbbba.", "abbbbccccbbbbba.", "abbbcddddcbbbba.", "abbbcddddcbbbba.", "abbbbccccbbbbba.", "abbbbbbbbbbbbba.", "aaaaaaaaaaaaaaa."], {
+        a: "#4a4266",
+        b: "#2c2740",
+        c: "#6c6488",
+        d: "#120f1a",
+      }, 0, 6);
+      iconSprite(g, ["ee", "ee"], { e: on ? "#ffffff" : "#8a8299" }, 11, 7);
+      if (on) {
+        for (const [x, y] of [[12, 5], [12, 4], [14, 5], [15, 4], [10, 5], [9, 4], [12, 3], [15, 6], [9, 6]]) iconPx(g, x, y, "#fff8d8");
+        iconPx(g, 12, 2, "rgba(255,255,255,.6)");
+      }
+    },
+  },
+  scanner: {
+    still: 0.4,
+    draw(g, t) {
+      for (const [x, y] of [[1, 2], [14, 1], [4, 0], [12, 4]]) iconPx(g, x, y, "#4a4068");
+      // the beam swings round: long when it points sideways, short as it turns toward you
+      const dir = Math.sin(t * 2.4);
+      const side = dir < 0 ? -1 : 1;
+      const reach = 2 + Math.round(Math.abs(dir) * 6);
+      for (let k = 1; k <= reach; k++) {
+        const x = 8 + side * (k + 1);
+        const spread = Math.floor(k / 3);
+        for (let w = -spread; w <= spread; w++) iconPx(g, x, 4 + w, `rgba(255,236,150,${0.85 - (k / (reach + 1)) * 0.6})`);
+      }
+      iconSprite(g, ["...aa...", "..abba..", "..cccc..", "..dddd..", "..cccc..", ".ddddddd", ".cccccc.", "dddddddd", "eeeeeeee"], {
+        a: "#6c6488",
+        b: "#fff3b0",
+        c: "#f2eef8",
+        d: "#e0485a",
+        e: "#2a2440",
+      }, 4, 3);
+      for (let x = 0; x < 16; x++) iconPx(g, x, 15, Math.floor(t * 3 + x) % 5 ? "#1f3a66" : "#2f5a9a");
+    },
+  },
+  ripple: {
+    still: 0.8,
+    draw(g, t) {
+      for (let x = 0; x < 16; x++) for (let y = 9; y < 16; y++) iconPx(g, x, y, "#14213d");
+      const p = (t * 0.8) % 1;
+      if (p < 0.3) {
+        const y = Math.round(1 + p * 26);
+        iconPx(g, 8, y, "#9fe8ff");
+        iconPx(g, 8, y - 1, "#4fb6e8");
+      } else {
+        const r = (p - 0.3) * 11;
+        for (const [rr, c] of [[r, "#7fe0ff"], [r - 2.6, "#3f9fd8"], [r - 5.2, "#2a6fb0"]]) {
+          if (rr < 0.6) continue;
+          for (let a = 0; a < 48; a++) {
+            const an = (a / 48) * Math.PI * 2;
+            iconPx(g, Math.round(8 + rr * Math.cos(an)), Math.round(12 + rr * 0.42 * Math.sin(an)), c);
+          }
+        }
+        if (p < 0.42) iconPx(g, 8, 10 - Math.round((p - 0.3) * 30), "#bff2ff");
+      }
+    },
+  },
+  twinkle: {
+    still: 0.3,
+    draw(g, t) {
+      iconSprite(g, ["a..a.....a...a..", "aa.aa..a.aa.aa.a", "aaaaaa.aaaaaaaaa", "bbbbbbbbbbbbbbbb"], { a: "#1f3a2a", b: "#142619" }, 0, 12);
+      for (let i = 0; i < 7; i++) {
+        const ph = (t * 0.9 + i * 0.37) % 1;
+        const x = Math.round(1 + ((i * 5.3 + Math.sin(t * 0.7 + i) * 1.2) % 14));
+        const y = Math.round(2 + ((i * 3.7) % 9) + Math.sin(t * 1.3 + i * 2) * 0.8);
+        if (ph < 0.45) {
+          const l = Math.sin((ph / 0.45) * Math.PI);
+          iconPx(g, x, y, `hsla(70,100%,${55 + l * 25}%,${0.35 + l * 0.65})`);
+          if (l > 0.7) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) iconPx(g, x + dx, y + dy, "rgba(220,255,120,.3)");
+        }
+      }
+    },
+  },
+  fill: {
+    still: 0.45,
+    draw(g, t) {
+      const p = (t * 0.45) % 1;
+      const level = p < 0.7 ? p / 0.7 : 1 - (p - 0.7) / 0.3;
+      const top = Math.round(14 - level * 10);
+      for (let y = top; y <= 14; y++) for (let x = 5; x <= 10; x++) iconPx(g, x, y, `hsl(${280 - (14 - y) * 9},85%,${y === top ? 70 : 55}%)`);
+      for (let y = 2; y <= 15; y++) {
+        iconPx(g, 4, y, "#b4aade");
+        iconPx(g, 11, y, "#b4aade");
+      }
+      for (let x = 4; x <= 11; x++) iconPx(g, x, 15, "#b4aade");
+      iconPx(g, 6, 4, "rgba(255,255,255,.5)");
+      iconPx(g, 6, 5, "rgba(255,255,255,.35)");
+      if (p < 0.7) for (let y = 0; y < top; y++) if ((y + Math.floor(t * 12)) % 3) iconPx(g, 8, y, `hsl(${280 - level * 60},85%,62%)`);
+    },
+  },
+  key_rain: {
+    still: 0.5,
+    draw(g, t) {
+      for (let x = 0; x < 16; x += 2) {
+        const speed = 6 + ((x * 7) % 5);
+        const head = ((t * speed + x * 3.1) % 24) - 4;
+        for (let k = 0; k < 7; k++) {
+          const y = Math.floor(head) - k;
+          const c = k === 0 ? "#d8ffd8" : `hsl(130,90%,${52 - k * 6}%)`;
+          if ((x * 13 + y * 7) % 5 !== 0 || k === 0) iconPx(g, x + ((y + x) % 2), y, c);
+        }
+      }
+    },
+  },
+  color_cycle: {
+    still: 0.3,
+    draw(g, t) {
+      for (let x = 0; x < 6; x++) iconPx(g, x, 9, "#f2eef8");
+      for (let x = 0; x < 6; x++) iconPx(g, x, 10, "rgba(242,238,248,.4)");
+      const hue = (t * 90) % 360;
+      for (let k = 0; k < 7; k++) {
+        const x = 10 + k;
+        for (let w = -1 - Math.floor(k / 3); w <= 1 + Math.floor(k / 3); w++) iconPx(g, x, 9 + w - Math.floor(k / 2), `hsl(${(hue + w * 28 + 360) % 360},100%,${60 - Math.abs(w) * 6}%)`);
+      }
+      iconSprite(g, ["....a....", "...aba...", "...abba..", "..abbba..", "..abbbba.", ".abbbbba.", ".abbbbbba", "aaaaaaaaa"], { a: "#cfc6ff", b: "rgba(160,150,220,.35)" }, 3, 5);
+    },
+  },
+  rainbow_wave: {
+    still: 0.2,
+    draw(g, t) {
+      for (let x = 0; x < 16; x++) {
+        const base = 5 + Math.round(Math.sin(x * 0.55 - t * 3.2) * 2.4);
+        for (let b = 0; b < 6; b++) iconPx(g, x, base + b, `hsl(${(b * 55 + x * 8 + t * 40) % 360},95%,58%)`);
+      }
+    },
+  },
+  wave: {
+    still: 0.35,
+    draw(g, t) {
+      const off = t * 5;
+      for (let x = 0; x < 16; x++) {
+        const crest = 8 + Math.round(Math.sin((x + off) * 0.5) * 2.2);
+        for (let y = crest; y < 16; y++) iconPx(g, x, y, y === crest ? "#cdf3ff" : y < crest + 2 ? "#4fb6e8" : y < crest + 4 ? "#2a7fd0" : "#1b4f9a");
+        if (Math.sin((x + off) * 0.5) > 0.85) iconPx(g, x, crest - 1, "#ffffff");
+      }
+    },
+  },
+  runway: {
+    still: 0.3,
+    draw(g, t) {
+      for (let y = 6; y < 16; y++) {
+        const half = 1 + (y - 6) * 0.75;
+        for (let x = Math.round(8 - half); x <= Math.round(7 + half); x++) iconPx(g, x, y, "#2a2440");
+        if (y % 2 === 0) iconPx(g, 7, y, "#6c6488");
+      }
+      const lead = (t * 2.2) % 1;
+      for (let k = 0; k < 5; k++) {
+        const d = (lead + k / 5) % 1;
+        const y = Math.round(6 + d * 9);
+        const half = 1 + (y - 6) * 0.75;
+        const l = 40 + (1 - Math.abs(d - lead)) * 40;
+        iconPx(g, Math.round(7.5 - half) - 1, y, `hsl(40,100%,${l}%)`);
+        iconPx(g, Math.round(7.5 + half), y, `hsl(40,100%,${l}%)`);
+      }
+      for (const [x, y] of [[2, 1], [12, 2], [6, 0]]) iconPx(g, x, y, "#4a4068");
+    },
+  },
+  starry_night: {
+    still: 0.6,
+    draw(g, t) {
+      iconSprite(g, ["..aaa.", ".aa...", "aa....", "aa....", "aa....", ".aa...", "..aaa."], { a: "#fff3c0" }, 9, 1);
+      const stars = [[2, 2], [5, 5], [1, 9], [4, 12], [8, 10], [12, 13], [14, 9], [7, 2], [11, 10]];
+      stars.forEach(([x, y], i) => {
+        const l = 0.5 + 0.5 * Math.sin(t * (2 + (i % 3)) + i * 1.7);
+        iconPx(g, x, y, `rgba(216,208,255,${0.25 + l * 0.75})`);
+        if (l > 0.92) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) iconPx(g, x + dx, y + dy, "rgba(216,208,255,.35)");
+      });
+    },
+  },
 };
 
 /// The icon an effect shows: Lian Li's own versions share their RGBable twin's.
