@@ -126,6 +126,7 @@ function drawSelection() {
     hint.replaceChildren(el("span", {}, `${n === 1 ? "1 fan" : `${n} fans`} picked: click a profile to put ${n === 1 ? "it" : "them"} on it.`), clear);
   }
   $("#fan-profiles").classList.toggle("picking", n > 0);
+  $("#m-fans").classList.toggle("picking", n > 0);
 }
 
 function renderProfiles() {
