@@ -338,7 +338,8 @@ async function refresh() {
     $("#warmth").value = String(o.warmth || 0);
     $("#clean-transitions").checked = o.clean_transitions;
     $("#lock-loops").checked = !!o.lock_loops;
-    $("#oled-gpu").checked = !!o.gpu_encode;
+    // the GPU encode option is gone from the page; one left on goes back to the CPU
+    if (o.gpu_encode) invoke("set_gpu_encode", { enabled: false }).catch(() => {});
     $("#warmth-value").textContent = warmthLabel(o.warmth || 0);
     $("#data-dir").textContent = o.data_dir;
     $("#update-channel").value = o.update_channel;

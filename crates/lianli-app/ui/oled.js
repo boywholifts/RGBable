@@ -374,10 +374,6 @@ function showMatchStatus(text) {
   }));
 }
 
-$("#oled-gpu").addEventListener("change", (e) =>
-  call("set_gpu_encode", { enabled: e.target.checked }, e.target.checked ? "Encoding on the graphics card" : "Encoding on the CPU")
-);
-
 // ---------------------------------------------------------------- screen position
 
 // position: where the screen is; target: where it was last asked to go. Moves made while
@@ -406,13 +402,11 @@ function renderScreenPosition() {
     $("#tilt").value = String(p.tilt_deg);
   }
   showPosition();
-  const note = screenPos.calibrating
-    ? "Calibrating the screen position…"
-    : screenPos.moving
-      ? "Moving the screen…"
-      : screenPos.position
-        ? ""
-        : "Click the home button by the preview once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
+  // status shows on the home button, so the page doesn't shift while the screen moves
+  $("#pos-calibrate").classList.toggle("busy", screenPos.moving);
+  const note = screenPos.position || screenPos.moving
+    ? ""
+    : "Click the home button by the preview once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
   $("#pos-note").textContent = note;
   $("#pos-note").hidden = !note;
 }

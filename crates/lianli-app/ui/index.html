@@ -182,21 +182,21 @@
             </div>
           </div>
           <div class="pos-lift pos-ctl">
-            <button class="pos-step" id="lift-up" title="Raise 2 mm">▲</button>
+            <button class="pos-step" id="lift-up" title="Raise 2 mm" aria-label="Raise"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
             <div class="pos-lift-scale">
               <input type="range" id="lift" min="-10" max="8" step="2" value="0" aria-label="Height" />
               <div class="pos-ticks"><span>+8</span><span>+2</span><span>−4</span><span>−10</span></div>
             </div>
-            <button class="pos-step" id="lift-down" title="Lower 2 mm">▼</button>
+            <button class="pos-step" id="lift-down" title="Lower 2 mm" aria-label="Lower"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
             <span class="pos-value" id="lift-value">0 mm</span>
           </div>
           <div class="pos-tilt pos-ctl">
-            <button class="pos-step" id="tilt-up" title="Tilt 5° more">«</button>
+            <button class="pos-step" id="tilt-up" title="Tilt 5° more" aria-label="Tilt more"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
             <div class="pos-tilt-scale">
               <input type="range" id="tilt" min="0" max="45" step="5" value="0" aria-label="Tilt" />
               <div class="pos-ticks"><span>45°</span><span>30°</span><span>15°</span><span>0°</span></div>
             </div>
-            <button class="pos-step" id="tilt-down" title="Tilt 5° less">»</button>
+            <button class="pos-step" id="tilt-down" title="Tilt 5° less" aria-label="Tilt less"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
             <span class="pos-value" id="tilt-value">0°</span>
           </div>
           <button class="pos-home" id="pos-calibrate" title="Position calibration: moves both motors to their ends and back to 0 mm and 0°, so RGBable knows where the screen is" aria-label="Position calibration">
@@ -229,7 +229,6 @@
             <button class="btn mini" id="oled-match-now" title="Take the colors from the video now">Match now</button>
           </div>
           <div class="muted small" id="oled-match-status"></div>
-          <label class="check" title="With widgets or the desktop on the screen, ffmpeg re-encodes the video all the time. This moves that work from the CPU to the NVIDIA card's video encoder. If the screen stays black, turn it off."><input type="checkbox" id="oled-gpu" /> Encode on the graphics card (NVIDIA)</label>
           <div class="pos-info" id="oled-position-card" hidden>
             <span class="muted small" id="pos-note">Raise, lower and tilt the screen with its motors.</span>
           </div>
@@ -237,59 +236,59 @@
         </div>
       </div>
 
-      <div class="card" id="oled-monitor-card">
-        <div class="readouts-head">
+      <div class="card section-card" id="oled-monitor-card">
+        <div class="section-head">
           <div>
             <h2>Use as a monitor</h2>
-            <p class="muted small" id="oled-monitor-hint">Extend your Windows desktop onto the screen, like L-Connect's secondary display mode: drag windows and the mouse onto it. Display only, with a few frames' lag.</p>
+            <p class="muted small" id="oled-monitor-hint">Extend your Windows desktop onto the screen and drag windows onto it. Display only, with a few frames' lag.</p>
           </div>
-          <div class="row">
-            <div class="seg" id="oled-monitor-way">
-              <button data-way="landscape" class="on">Landscape</button>
-              <button data-way="portrait">Portrait</button>
-            </div>
-            <label class="check" title="For a screen mounted the other way up"><input type="checkbox" id="oled-monitor-flip" /> Upside down</label>
-            <button class="btn primary" id="oled-monitor-go">Show the desktop</button>
-          </div>
+          <button class="btn primary" id="oled-monitor-go">Show the desktop</button>
         </div>
-        <p class="muted small" id="oled-monitor-setup-note" hidden>The first time, RGBable installs the open-source Virtual Display Driver (one administrator prompt), so Windows sees the screen as a monitor. It's only switched on while the desktop is shown here. <a href="#" id="oled-monitor-remove" hidden>Remove the driver</a></p>
+        <div class="section-tools">
+          <div class="seg" id="oled-monitor-way">
+            <button data-way="landscape" class="on">Landscape</button>
+            <button data-way="portrait">Portrait</button>
+          </div>
+          <label class="check" title="For a screen mounted the other way up"><input type="checkbox" id="oled-monitor-flip" /> Upside down</label>
+        </div>
+        <p class="muted small section-note" id="oled-monitor-setup-note" hidden>The first time, RGBable installs the open-source Virtual Display Driver (one administrator prompt). It's only switched on while the desktop is shown. <a href="#" id="oled-monitor-remove" hidden>Remove the driver</a></p>
       </div>
 
-      <div class="card readouts-card">
-        <div class="readouts-head">
+      <div class="card readouts-card section-card">
+        <div class="section-head">
           <div>
             <h2>Widgets</h2>
-            <p class="muted small">Live info drawn over the video, like the time or your coolant temperature. Drag them on the preview (they snap to the center and to each other; hold Alt to place freely), drag a corner to resize, then Apply to send them to the screen.</p>
+            <p class="muted small">Live info over the video, like the time or your coolant temperature. Drag them on the preview (Alt places freely), drag a corner to resize, then Apply.</p>
           </div>
           <div class="row widget-actions">
-            <select id="readout-add">
-              <option value="">Add a widget…</option>
-              <option value="clock">Clock</option>
-              <option value="date">Date</option>
-              <option value="coolant">Coolant temperature</option>
-              <option value="cpu_temp">CPU temperature</option>
-              <option value="pump">Pump speed</option>
-              <option value="gpu_temp">GPU temperature</option>
-              <option value="gpu_load">GPU load</option>
-              <option value="fans">Fan speed</option>
-              <option value="cpu_load">CPU load</option>
-              <option value="ram_load">RAM load</option>
-              <option value="gpu_power">GPU power</option>
-              <option value="gpu_clock">GPU clock</option>
-              <option value="text">Text</option>
-              <option value="bar">Bar</option>
-            </select>
-            <label class="check" title="Off: these widgets show on every video that doesn't have its own"><input type="checkbox" id="widgets-own" /> Only this video</label>
             <button class="btn" id="widgets-discard" disabled>Discard</button>
             <button class="btn primary" id="widgets-apply" disabled>Apply</button>
           </div>
         </div>
-        <div class="row widget-layouts">
-          <select id="widget-layouts" title="Load a saved or imported layout into the editor"><option value="">No saved layouts</option></select>
-          <button class="btn" id="layout-delete" disabled title="Delete the chosen layout">Delete</button>
-          <button class="btn" id="layout-save" disabled>Save as layout…</button>
+        <div class="section-tools">
+          <select id="readout-add">
+            <option value="">Add a widget…</option>
+            <option value="clock">Clock</option>
+            <option value="date">Date</option>
+            <option value="coolant">Coolant temperature</option>
+            <option value="cpu_temp">CPU temperature</option>
+            <option value="pump">Pump speed</option>
+            <option value="gpu_temp">GPU temperature</option>
+            <option value="gpu_load">GPU load</option>
+            <option value="fans">Fan speed</option>
+            <option value="cpu_load">CPU load</option>
+            <option value="ram_load">RAM load</option>
+            <option value="gpu_power">GPU power</option>
+            <option value="gpu_clock">GPU clock</option>
+            <option value="text">Text</option>
+            <option value="bar">Bar</option>
+          </select>
+          <label class="check" title="Off: these widgets show on every video that doesn't have its own"><input type="checkbox" id="widgets-own" /> Only this video</label>
           <span class="spacer"></span>
-          <button class="btn" id="layout-import" title="Use the themes from L-Connect's HydroShift screen: pick the folder with its .template files">Import L-Connect themes…</button>
+          <select id="widget-layouts" title="Load a saved or imported layout into the editor"><option value="">No saved layouts</option></select>
+          <button class="btn mini" id="layout-save" disabled>Save as layout…</button>
+          <button class="btn mini ghost" id="layout-delete" disabled title="Delete the chosen layout">Delete</button>
+          <button class="btn mini ghost" id="layout-import" title="Use the themes from L-Connect's HydroShift screen: pick the folder with its .template files">Import L-Connect themes…</button>
         </div>
         <div class="cpu-setup" id="cpu-setup" hidden></div>
         <div class="readout-list" id="readout-list"></div>

@@ -508,6 +508,13 @@ input.search { width: 220px; padding: 6px 10px; font-size: 13px; }
 .readout-size { position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; border-radius: 3px; background: var(--accent); cursor: nwse-resize; opacity: 0; }
 .readout:hover .readout-size, .readout.active .readout-size { opacity: 1; }
 .readouts-card { margin-top: 16px; padding: 18px 22px; }
+.section-card { padding: 18px 22px; }
+.section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.section-head h2 { margin: 0 0 4px; }
+.section-head p { margin: 0; max-width: 62ch; }
+.section-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .015); }
+.section-tools .spacer { flex: 1; }
+.section-note { margin: 10px 0 0; }
 .readouts-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .readouts-head h2 { margin: 0 0 4px; }
 .readout-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
@@ -696,20 +703,23 @@ button, select, input, textarea { font-family: inherit; }
 .oled-view.motors .pos-ctl { display: flex; }
 .oled-view .pos-home { display: none; }
 .oled-view.motors .pos-home { display: flex; }
-.pos-lift { grid-column: 2; grid-row: 1; flex-direction: column; align-items: center; gap: 6px; }
-.pos-lift-scale { display: flex; align-items: stretch; gap: 6px; flex: 1 1 0; min-height: 0; }
+.pos-lift { grid-column: 2; grid-row: 1; flex-direction: column; align-items: center; gap: 6px; padding: 0 30px; }
+.pos-lift-scale { position: relative; display: flex; justify-content: center; flex: 1 1 0; min-height: 0; }
 .pos-lift input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: auto; min-height: 0; margin: 0; }
-.pos-lift .pos-ticks { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pos-tilt { grid-column: 1; grid-row: 2; align-items: center; gap: 8px; padding: 0 4px; }
-.pos-tilt-scale { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pos-lift .pos-ticks { position: absolute; left: calc(50% + 16px); top: 8px; bottom: 8px; display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; line-height: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pos-tilt { grid-column: 1; grid-row: 2; align-items: center; gap: 8px; padding: 0 4px 18px; }
+.pos-tilt-scale { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
 .pos-tilt input[type=range] { direction: rtl; width: 100%; margin: 0; }
-.pos-tilt .pos-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.pos-step { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--accent); background: transparent; color: var(--text); cursor: pointer; font-size: 13px; line-height: 1; flex-shrink: 0; }
+.pos-tilt .pos-ticks { position: absolute; left: 8px; right: 8px; top: calc(50% + 12px); display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.pos-tilt .pos-ticks span { width: 0; display: flex; justify-content: center; white-space: nowrap; }
+.pos-step { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--accent); background: transparent; color: var(--text); cursor: pointer; flex-shrink: 0; display: grid; place-items: center; padding: 0; }
 .pos-step:hover { background: rgba(139, 61, 255, .2); }
 .pos-value { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .pos-home { grid-column: 2; grid-row: 2; align-self: center; justify-self: center; width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; align-items: center; justify-content: center; }
 .pos-home:hover { border-color: var(--accent); background: rgba(139, 61, 255, .2); }
 .pos-home:disabled { opacity: .45; cursor: default; }
+.pos-home.busy { border-color: var(--accent); animation: pos-busy 1.2s ease-in-out infinite; }
+@keyframes pos-busy { 50% { background: rgba(139, 61, 255, .25); } }
 .pos-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pos-info[hidden] { display: none; }
 .pos-ctl.disabled { opacity: .45; pointer-events: none; }
