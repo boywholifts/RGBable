@@ -163,9 +163,9 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .fan-custom[hidden], .fan-on-profile[hidden] { display: none; }
 .fan-head { cursor: pointer; user-select: none; }
 .fan-on-profile { font-size: 12px; font-weight: 600; color: var(--accent); border: 1px solid rgba(139, 61, 255, 0.45); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
-.fan-tick { display: none; }
+#m-fans .fan-tick { display: none; }
 #m-fans.picking .fan-tick { display: inline-grid; }
-#m-fans .fan-tick { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--muted); flex-shrink: 0; display: inline-grid; place-items: center; }
+#m-fans .fan-tick { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--muted); flex-shrink: 0; place-items: center; }
 .fan-card.picked { outline: 2px solid var(--accent); outline-offset: -2px; }
 .fan-card.picked .fan-tick { background: var(--accent); border-color: var(--accent); }
 .fan-card.picked .fan-tick::after { content: ""; width: 6px; height: 3px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
