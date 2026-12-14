@@ -577,8 +577,13 @@ function drawerEffect() {
   return effect;
 }
 
-function tile(label, on, onClick, disabled, extra) {
+function tile(label, on, onClick, disabled, extra, icon) {
   const b = el("button", { class: "tile" + (on ? " on" : "") }, [label, ...(extra ? [el("span", { class: "tile-sub" }, extra)] : [])]);
+  const art = icon && effectIcon(icon, b);
+  if (art) {
+    b.classList.add("has-icon");
+    b.prepend(art);
+  }
   b.addEventListener("click", onClick);
   if (disabled) {
     b.disabled = true;
@@ -640,7 +645,7 @@ function renderTiles() {
         if (matched) drawer.colors = matched;
         else if (info.defaults) drawer.colors = info.defaults.slice();
         renderDrawer();
-      })
+      }, null, null, id)
     );
     const own = LIANLI.filter((m) => !MERGED_MODES[m.mode] && lianliGroup(m.mode) === category);
     items.push(...own.map((m) =>

@@ -391,6 +391,8 @@ textarea.code:focus { outline: 1px solid var(--accent); }
 .tile.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tile:disabled { opacity: .35; cursor: not-allowed; }
 .tile-sub { font-size: 11px; opacity: .7; }
+.tile.has-icon { align-items: center; gap: 6px; }
+.fx-icon { width: 48px; height: 48px; image-rendering: pixelated; border-radius: 10px; background: #120f1a; }
 .ring-row { display: flex; align-items: center; gap: 12px; }
 .ring-row[hidden] { display: none; }
 .settings { display: flex; flex-direction: column; gap: 10px; }
