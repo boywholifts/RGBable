@@ -261,12 +261,17 @@ impl DeviceConfig {
     /// its start-times delay for when it leaves.
     pub fn start_delay(&self) -> u32 {
         let chained = |s: &Option<crate::effects::Span>| s.is_some_and(|s| s.len < 1000);
-        // a fill or scanner offset per device just plays on each one on its own, which
+        // a fill, scanner or wave offset per device just plays on each one on its own, which
         // breaks it up: they play together or flow through
         let whole = [&self.effect, &self.outer_effect]
             .into_iter()
             .flatten()
-            .any(|e| matches!(e.generic().kind, EffectKind::Fill | EffectKind::Scanner));
+            .any(|e| {
+                matches!(
+                    e.generic().kind,
+                    EffectKind::Fill | EffectKind::Scanner | EffectKind::Wave
+                )
+            });
         if chained(&self.span) || chained(&self.turn) || whole {
             0
         } else {

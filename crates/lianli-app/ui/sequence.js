@@ -11,9 +11,12 @@
 const seq = { group: "all", items: [], dirty: false, step: 300, auto: false, mode: "delays", speed: 3, key: "" };
 
 const isAnimated = (l) => [l.effect, l.outer_effect].some((e) => e && e.kind !== "static");
-// Fill and Scanner fall apart when each device plays them at its own time: they play
-// together or flow through
-const noStartTime = (l) => [l.effect, l.outer_effect].some((e) => e && ["fill", "scanner"].includes(e.kind));
+// Fill, Scanner and Wave fall apart when each device plays them at its own time: they play
+// together or flow through. Runway only reads as a runway on each device, so it stays out
+// of a chain.
+const kindsOf = (l) => [l.effect, l.outer_effect].filter(Boolean).map((e) => e.kind);
+const noStartTime = (l) => kindsOf(l).some((k) => ["fill", "scanner", "wave"].includes(k));
+const noChain = (l) => kindsOf(l).includes("runway");
 const multiZone = (l) => /fans$/.test(l.kind) || l.kind === "Strimer" || (l.zones && l.zones.length > 1);
 const partial = (span) => span && span.len < 1000;
 
@@ -34,6 +37,7 @@ function seqLights(o) {
       color: l.color ? rgbToHex(l.color) : "#444",
       animated: isAnimated(l),
       fills: noStartTime(l),
+      solo: noChain(l),
       delay: noStartTime(l) ? 0 : l.delay_ms || 0,
       reversed: [l.effect, l.outer_effect].some((e) => e && e.reverse && e.kind !== "static"),
       speed: [l.effect, l.outer_effect].find((e) => e && e.kind !== "static")?.speed || 3,
@@ -88,7 +92,7 @@ function changed() {
 /// The speed most moving devices run at, which a chain starts from.
 function chainSpeed() {
   const counts = [0, 0, 0, 0, 0, 0];
-  for (const i of seq.items) if (i.animated && i.chained) counts[i.speed]++;
+  for (const i of seq.items) if (i.animated && i.chained && !i.solo) counts[i.speed]++;
   const top = counts.indexOf(Math.max(...counts));
   return top > 0 ? top : 3;
 }
@@ -96,7 +100,7 @@ function chainSpeed() {
 /// Equal slots in list order for the moving devices in a chain: each device's stretch of
 /// the strip, and its turn when its effect can't travel.
 function slots() {
-  const moving = seq.items.filter((i) => i.animated && i.chained);
+  const moving = seq.items.filter((i) => i.animated && i.chained && !i.solo);
   const result = new Map();
   if (seq.mode === "delays") return result;
   moving.forEach((item, n) => {
@@ -187,12 +191,17 @@ function drawSequence() {
       item.speed = value;
     });
 
-    const flowing = seq.mode === "flow" && item.chained && item.animated;
+    const flowing = seq.mode === "flow" && item.chained && item.animated && !item.solo;
     const chain = el("button", {
       class: "icon-btn switchable flow-only" + (item.animated && item.chained ? " on" : ""),
       title: item.chained ? "In the chain: click to leave it out, so it plays its own effect" : "Left out of the chain: click to put it back in",
     }, icon(item.animated && !item.chained ? "unchain" : "chain"));
-    chain.disabled = !item.animated;
+    chain.disabled = !item.animated || item.solo;
+    if (item.solo) {
+      chain.classList.remove("on");
+      chain.replaceChildren(icon("unchain"));
+      chain.title = "Runway plays on each device on its own: in a chain it only smears";
+    }
     chain.addEventListener("click", (e) => {
       e.stopPropagation();
       item.chained = !item.chained;
@@ -228,7 +237,7 @@ function drawSequence() {
       track.append(marker);
     }
 
-    const unchained = seq.mode === "flow" && item.animated && !item.chained;
+    const unchained = seq.mode === "flow" && item.animated && (!item.chained || item.solo);
     const row = el("div", { class: "seq-row" + (item.animated ? "" : " still") + (item.off ? " is-off" : "") + (unchained ? " unchained" : ""), draggable: "true" }, [
       el("span", { class: "seq-handle", title: "Drag to change the order" }, "⋮⋮"),
       el("span", { class: "seq-order" }, String(index + 1)),

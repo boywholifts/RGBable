@@ -322,7 +322,11 @@ impl Effect {
                 | EffectKind::Aurora
                 | EffectKind::Police
         );
-        self.span.filter(|_| moves)
+        // Runway's blocks only read as a runway on each device: stretched over a chain
+        // they turn into a slow smear, so it plays on its own there (across a device's
+        // own fans is fine)
+        let runway = self.generic().kind == EffectKind::Runway;
+        self.span.filter(|s| moves && !(runway && s.len < 1000))
     }
 
     pub fn is_animated(&self) -> bool {
@@ -385,7 +389,8 @@ impl Effect {
     /// Its slot when it takes turns in a chain: effects that can't run through the chain as
     /// one strip (breathing, a plain color) play in their own slot instead.
     pub fn taking_turns(&self) -> Option<Span> {
-        self.turn.filter(|_| self.travel_span().is_none())
+        self.turn
+            .filter(|_| self.travel_span().is_none() && self.generic().kind != EffectKind::Runway)
     }
 
     /// Its share of a chain (flowing through it or taking its turn), if it's in one.

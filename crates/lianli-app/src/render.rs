@@ -127,6 +127,29 @@ pub struct Frames {
 }
 
 impl Frames {
+    fn clone_frames(&self) -> Frames {
+        Frames {
+            frames: self.frames.clone(),
+            timing: self.timing,
+        }
+    }
+
+    /// Each channel rounded to `levels` steps of brightness.
+    fn quantized(&self, levels: u32) -> Frames {
+        let step = 255 / (levels - 1);
+        let round = |v: u8| ((u32::from(v) + step / 2) / step * step).min(255) as u8;
+        Frames {
+            frames: self
+                .frames
+                .iter()
+                .map(|f| f.iter().map(|c| c.map(round)).collect())
+                .collect(),
+            timing: self.timing,
+        }
+    }
+}
+
+impl Frames {
     pub fn compressed_len(&self) -> Result<usize> {
         let raw: Vec<u8> = self.frames.iter().flatten().flatten().copied().collect();
         Ok(lianli_devices::tinyuz::compress(&raw)?.len())
@@ -1259,9 +1282,24 @@ pub fn wireless_frames(
             step *= 2;
         }
     }
+    // Strimers get unreliable near the full budget (see STRIMER_DRIZZLE_BUDGET)
+    let budget = match profile {
+        Some(p) if p.family == RgbRenderFamily::Strimer => budget.min(STRIMER_DRIZZLE_BUDGET),
+        _ => budget,
+    };
     let mut interval = first_ms;
     loop {
-        let frames = generic_frames(lighting, base, zones, profile, interval);
+        let full = generic_frames(lighting, base, zones, profile, interval);
+        // Smooth fades (a scanner's tail, a wave) compress badly. Rounding the brightness
+        // to 32 or 16 steps is hard to see and fits two to four times the frames, which
+        // shows far more than the steps do.
+        let mut frames = full.clone_frames();
+        for levels in [32, 16] {
+            if frames.frames.len() <= 1 || frames.compressed_len()? <= budget {
+                break;
+            }
+            frames = full.quantized(levels);
+        }
         let fits = frames.frames.len() <= MAX_WIRELESS_FRAMES && frames.compressed_len()? <= budget;
         if frames.frames.len() == 1 || fits || interval >= slowest_ms {
             if frames.frames.len() > 1 && !fits {
@@ -2033,6 +2071,35 @@ mod tests {
         }
         // the blocks move: an LED changes color during the loop
         assert!(f.frames.iter().any(|fr| fr[0] != f.frames[0][0]));
+    }
+
+    #[test]
+    fn a_wave_on_a_strimer_rounds_its_fades_to_keep_its_frames() {
+        let wave = Effect {
+            kind: EffectKind::Wave,
+            colors: vec![[255, 0, 255], [0, 255, 255]],
+            ..Effect::default()
+        };
+        let strimer = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            fan_count: 0,
+            led_count: 174,
+            right_attach: false,
+        };
+        let base = vec![[0u8; 3]; 174];
+        let f = wireless_frames(
+            &Lighting::whole(wave),
+            &base,
+            &[174],
+            Some(strimer),
+            3072,
+            2000,
+            20,
+        )
+        .unwrap();
+        // it used to drop to 25 frames (160 ms each) to fit
+        assert!(f.frames.len() >= 100, "{}", f.frames.len());
+        assert!(f.compressed_len().unwrap() <= STRIMER_DRIZZLE_BUDGET);
     }
 
     #[test]
