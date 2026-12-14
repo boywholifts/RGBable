@@ -514,8 +514,14 @@
       <button class="icon-btn" id="d-close" title="Close">✕</button>
     </div>
     <div class="drawer-preview">
-      <canvas class="fx-preview big" id="d-preview" width="200" height="200"></canvas>
-      <div class="drawer-effect" id="d-effect-name"></div>
+      <div class="drawer-effect-head">
+        <span class="drawer-effect-icon" id="d-effect-icon"></span>
+        <div>
+          <div class="drawer-effect" id="d-effect-name"></div>
+          <div class="muted small" id="d-effect-about"></div>
+        </div>
+      </div>
+      <canvas class="fx-strip" id="d-preview" width="840" height="56"></canvas>
     </div>
     <div class="drawer-body">
       <div class="seg tabs" id="d-tabs"></div>

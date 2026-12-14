@@ -1441,14 +1441,17 @@ struct Preview {
 }
 
 #[tauri::command]
-async fn preview_effect(effect: Effect) -> Result<Preview, String> {
-    tauri::async_runtime::spawn_blocking(move || render::preview(effect.sanitized()))
-        .await
-        .map_err(err)?
-        .map(|(frames, interval_ms)| Preview {
-            frames,
-            interval_ms,
-        })
+async fn preview_effect(effect: Effect, strip: Option<u16>) -> Result<Preview, String> {
+    tauri::async_runtime::spawn_blocking(move || match strip {
+        Some(leds) => render::preview_strip(effect.sanitized(), usize::from(leds.clamp(4, 120))),
+        None => render::preview(effect.sanitized()),
+    })
+    .await
+    .map_err(err)?
+    .map(|(frames, interval_ms)| Preview {
+        frames,
+        interval_ms,
+    })
 }
 
 #[tauri::command(async)]

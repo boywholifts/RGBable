@@ -149,9 +149,29 @@ function segmented(options, value, onChange) {
 
 
 /// Plays preview frames (13 inner + 13 outer LEDs) on a canvas as a fan.
-function previewPlayer(canvas) {
+/// With `strip` set to an LED count, the effect plays along a straight strip of that many
+/// LEDs, which reads the same for any device; otherwise on a fan's two rings.
+function previewPlayer(canvas, strip) {
   const player = { frames: [], interval: 40, index: 0, timer: null, seq: 0 };
+  const drawStrip = () => {
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const frame = player.frames[player.index] || [];
+    const step = w / strip;
+    for (let i = 0; i < strip; i++) {
+      const c = frame[i] || [26, 22, 36];
+      const color = `rgb(${c[0]},${c[1]},${c[2]})`;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = step * 0.7;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(step * (i + 0.5), h / 2, step * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
   const draw = () => {
+    if (strip) return drawStrip();
     const ctx = canvas.getContext("2d");
     const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2;
     ctx.clearRect(0, 0, w, h);
@@ -194,7 +214,7 @@ function previewPlayer(canvas) {
   player.load = async (effect, onError) => {
     const seq = ++player.seq;
     try {
-      const p = await invoke("preview_effect", { effect });
+      const p = await invoke("preview_effect", { effect, strip: strip || null });
       if (seq === player.seq) {
         player.show(p.frames, p.interval_ms);
         if (onError) onError("");

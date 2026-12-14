@@ -1218,6 +1218,32 @@ pub fn preview(effect: Effect) -> Result<PreviewFrames, String> {
     ))
 }
 
+/// The effect on a straight strip of LEDs, for the effect panel's live strip: Lian Li's own
+/// effects as L-Connect draws them on a strip, the rest as RGBable draws any strip.
+pub fn preview_strip(effect: Effect, leds: usize) -> Result<PreviewFrames, String> {
+    if let Some(strip) = strip_frames(&effect, leds) {
+        let step = strip.frames.len().div_ceil(150).max(1);
+        let frames: Vec<_> = strip.frames.iter().step_by(step).cloned().collect();
+        return Ok((
+            frames,
+            (strip.interval_ms * step as f64).round().max(10.0) as u32,
+        ));
+    }
+    if effect.kind == EffectKind::Lianli {
+        return preview(effect);
+    }
+    if effect.kind == EffectKind::Script {
+        crate::script::check(effect.script.as_deref().unwrap_or(""), &effect.colors)?;
+    }
+    let mut lighting = Lighting::default();
+    lighting.apply(effect, true, 0);
+    let frames = generic_frames(&lighting, &vec![[0, 0, 0]; leds], &[leds], None, 40);
+    let step = frames.frames.len().div_ceil(150).max(1);
+    let frames = frames.decimated(step);
+    let interval_ms = (frames.timing.interval_hundredths / 160).max(10);
+    Ok((frames.frames, interval_ms))
+}
+
 /// An L-Connect effect the editor can offer, with what it accepts on SL Flex fans.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LianliEffect {
@@ -1316,6 +1342,23 @@ pub fn lianli_effects() -> Vec<LianliEffect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_effect_panel_strip_has_one_color_per_led() {
+        let meteor = Effect {
+            kind: EffectKind::Meteor,
+            ..Effect::default()
+        };
+        let (frames, interval) = preview_strip(meteor, 30).unwrap();
+        assert!(frames.len() > 1 && frames.len() <= 150 && interval >= 10);
+        assert!(frames.iter().all(|f| f.len() == 30));
+        let drizzling = Effect {
+            kind: EffectKind::Lianli,
+            mode: Some(lianli_shared::rgb::RgbMode::Drizzling),
+            ..Effect::default()
+        };
+        assert!(!preview_strip(drizzling, 30).unwrap().0.is_empty());
+    }
 
     /// The frame a device plays when the master clock reads `ticks`.
     fn playing(frames: &Frames, ticks: u32) -> u8 {

@@ -390,7 +390,7 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         add_fan_profile [state] { name: String } val;
         rename_fan_profile [state] { index: usize, name: String } val;
         delete_fan_profile [state] { index: usize } val;
-        preview_effect [] { effect: Effect } ares;
+        preview_effect [] { effect: Effect, strip: Option<u16> } ares;
         custom_effects [state] {} val;
         lianli_effects [] {} val;
     }

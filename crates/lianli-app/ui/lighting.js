@@ -450,7 +450,7 @@ $("#group-new").addEventListener("click", () =>
 // ---------------------------------------------------------------- effect panel
 
 const drawer = { open: false, target: null, category: "basic", kind: "static", mode: null, custom: null, side: "both", laneMode: false, picked: [], colors: ["#8000ff"], speed: 3, brightness: 100, reverse: false, direction: null, trail: null };
-const drawerPreview = previewPlayer($("#d-preview"));
+const drawerPreview = previewPlayer($("#d-preview"), 30);
 
 function targetLights() {
   if (!last || !drawer.target) return [];
@@ -949,7 +949,7 @@ function renderDrawer() {
   }
 
   const notes = [];
-  if (c.hint) notes.push(c.hint);
+  if (c.hint && drawer.kind === "lianli") notes.push(c.hint);
   if (drawer.laneMode) notes.push("Only the selected lanes change, and the panel stays open for the next ones. Whole puts one effect back on the entire Strimer.");
   if (drawer.side !== "both") notes.push(`Only the ${drawer.side} ring of SL Flex fans changes; other devices get the whole effect.`);
   if (drawer.target && drawer.target.type === "all") notes.push("Devices with Include in All Devices turned off (on the Devices page) are left alone.");
@@ -959,6 +959,11 @@ function renderDrawer() {
   $("#d-apply").disabled = drawer.laneMode && !picked;
   $("#d-cancel").textContent = drawer.laneMode ? "Done" : "Cancel";
   $("#d-effect-name").textContent = drawer.kind === "lianli" ? modeName(drawer.mode || "") : isCustom(drawer.custom) && (drawer.kind === "custom" || drawer.kind === "script") ? drawer.custom.name : kindInfo(drawer.kind).label;
+  const iconId = iconIdOf({ kind: drawer.kind, mode: drawer.mode });
+  const head = $("#d-effect-icon");
+  head.replaceChildren(...[effectIcon(iconId, head)].filter(Boolean));
+  head.hidden = !head.childElementCount;
+  $("#d-effect-about").textContent = drawer.kind === "lianli" ? "Lian Li's own effect" : (kindInfo(drawer.kind)?.hint || "");
   schedulePreview();
 }
 
