@@ -11,17 +11,19 @@ let pumpRange = [1600, 2735];
 let profileCount = 0;
 let activeProfile = 0;
 let profileNames = [];
+let profileFans = null;
 
 function renderMonitor(o) {
   $("#m-pump").textContent = o.telemetry.pump_rpm ?? "–";
   $("#m-coolant").textContent = o.telemetry.coolant_c ?? "–";
-  const profileKey = JSON.stringify([o.fan_profiles, o.fan_profile]);
+  const profileKey = JSON.stringify([o.fan_profiles, o.fan_profile, o.all_fans]);
   const switched = profileKey !== fanProfileKey;
   if (switched) {
     fanProfileKey = profileKey;
     profileNames = o.fan_profiles;
     profileCount = o.fan_profiles.length;
     activeProfile = o.fan_profile;
+    profileFans = o.all_fans;
     pumpRange = o.pump_range;
     renderProfiles();
     pumpMode = structuredClone(o.pump);
@@ -123,6 +125,8 @@ function fanCard(d) {
     seg.append(el("button", { "data-mode": value, onclick: () => choose(value) }, label));
   }
   const all = el("button", { class: "btn mini ghost", title: "Give every fan this setting", onclick: copyToAll }, "Use for all fans");
+  // a fan changed by hand keeps its own setting inside the profile
+  const own = el("button", { class: "btn mini ghost fan-own", onclick: useProfile });
 
   let coolant = null;
   let curve = null;
@@ -136,12 +140,25 @@ function fanCard(d) {
     sendFanMode(d.id, mode);
   }
 
+  function sameAsProfile() {
+    return !profileFans || JSON.stringify(mode) === JSON.stringify(profileFans);
+  }
+
+  async function useProfile() {
+    mode = structuredClone(profileFans);
+    draw();
+    await call("set_fan_mode", { id: d.id, mode }, `${d.name} follows ${profileNames[activeProfile] ?? "the profile"} again`);
+  }
+
   async function copyToAll() {
     await call("set_all_fan_modes", { mode }, "All fans updated");
     for (const card of fanCards.values()) card.set(structuredClone(mode));
   }
 
   function draw() {
+    own.hidden = sameAsProfile();
+    own.textContent = `Own setting · use ${profileNames[activeProfile] ?? "profile"}'s`;
+    own.title = `This fan was changed by hand, so it doesn't follow the ${profileNames[activeProfile] ?? ""} profile's setting. Click to follow it again.`;
     seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode.mode));
     curve = null;
     if (mode.mode === "motherboard") {
@@ -154,12 +171,14 @@ function fanCard(d) {
       range.addEventListener("input", () => (value.textContent = `${range.value}%`));
       range.addEventListener("change", () => {
         mode = { mode: "fixed", percent: Number(range.value) };
+        own.hidden = sameAsProfile();
         sendFanMode(d.id, mode);
       });
       body.replaceChildren(el("div", { class: "fan-fixed" }, [range, value]));
     } else {
       curve = curveEditor(mode.points, (points) => {
         mode = { mode: "curve", points };
+        own.hidden = sameAsProfile();
         sendFanMode(d.id, mode);
       });
       curve.marker(coolant);
@@ -171,7 +190,7 @@ function fanCard(d) {
   }
 
   const card = el("div", { class: "card fan-card" }, [
-    el("div", { class: "fan-head" }, [name, all]),
+    el("div", { class: "fan-head" }, [name, el("div", { class: "fan-head-actions" }, [own, all])]),
     live,
     seg,
     body,
