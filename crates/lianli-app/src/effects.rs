@@ -439,7 +439,7 @@ impl Effect {
             EffectKind::Scanner => 2400,
             EffectKind::Runway => 3000,
             EffectKind::Fill => 3000 * self.colors().len() as u32,
-            EffectKind::Ripple => 3000,
+            EffectKind::Ripple => 1500 * self.colors().len().max(2) as u32,
             EffectKind::StarryNight => 4000,
             EffectKind::Aurora => 8000,
             EffectKind::Police => 1600,
@@ -847,9 +847,10 @@ fn fill(colors: &[[u8; 3]], t: f32, p: f32) -> [u8; 3] {
 }
 
 /// Rings spreading out from the middle; each ring takes the next color.
+/// One ring per color each loop, so every color gets its turn.
 fn ripple(colors: &[[u8; 3]], t: f32, x: f32) -> [u8; 3] {
     let distance = (x - 0.5).abs() * 2.0;
-    let rings = t * 2.0;
+    let rings = t * colors.len().max(2) as f32;
     let radius = rings.fract() * 1.3;
     dim(
         colors[rings as usize % colors.len()],

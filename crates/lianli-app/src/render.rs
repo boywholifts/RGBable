@@ -918,16 +918,36 @@ fn lianli_twin(kind: EffectKind) -> Option<lianli_shared::rgb::RgbMode> {
 
 /// Swaps effects for their Lian Li twins where this device has them, except in a flow or turns,
 /// which only RGBable's versions can do.
+const FAN_ROW: RgbRenderProfile = RgbRenderProfile {
+    family: RgbRenderFamily::SlV4,
+    fan_count: 3,
+    led_count: 156,
+    right_attach: false,
+};
+
 fn native_versions(lighting: &Lighting, profile: RgbRenderProfile) -> Lighting {
     let modes: Vec<_> = lianli_media::rgb::parameters::for_scope(profile, RgbScope::All)
         .iter()
         .map(|p| p.mode)
         .collect();
+    // A Strimer only takes Lian Li's own version when the fans do too: Lian Li's Strimer
+    // Ripple, say, runs its own timing and colors, so it would never line up with the fans
+    // drawing RGBable's. Drizzle is the exception: the fans copy the Strimers' own.
+    let fan_modes: Vec<_> = lianli_media::rgb::parameters::for_scope(FAN_ROW, RgbScope::All)
+        .iter()
+        .map(|p| p.mode)
+        .collect();
+    let shared = |kind: EffectKind, mode| {
+        profile.family != RgbRenderFamily::Strimer
+            || fan_modes.contains(&mode)
+            || kind == EffectKind::Drizzle
+    };
     let swap = |e: &Option<Effect>| {
         e.clone().map(|e| match lianli_twin(e.kind) {
             // a drizzle with its own trail is drawn by RGBable; the Strimers' own can't do it
             Some(mode)
                 if modes.contains(&mode)
+                    && shared(e.kind, mode)
                     && e.travel_span().is_none()
                     && e.turn.is_none()
                     && e.trail.is_none() =>
@@ -1844,6 +1864,67 @@ mod tests {
         let len = frames.compressed_len().unwrap();
         assert!(len <= STRIMER_DRIZZLE_BUDGET, "{len}");
         assert_eq!(frames.frames.len() % (2 * lane_len), 0);
+    }
+
+    #[test]
+    fn ripple_on_a_strimer_keeps_time_and_color_with_the_fans() {
+        let colors = vec![[255, 0, 255], [0, 255, 255], [255, 0, 128], [128, 0, 255]];
+        let ripple = Lighting::whole(Effect {
+            kind: EffectKind::Ripple,
+            colors: colors.clone(),
+            ..Effect::default()
+        });
+        let strimer = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            fan_count: 0,
+            led_count: 116,
+            right_attach: false,
+        };
+        let render = |p: RgbRenderProfile| {
+            let base = vec![[0u8; 3]; usize::from(p.led_count)];
+            wireless_frames(
+                &ripple,
+                &base,
+                &[usize::from(p.led_count)],
+                Some(p),
+                2900,
+                2000,
+                20,
+            )
+            .unwrap()
+        };
+        let (fans, strip) = (render(sl_v4(3)), render(strimer));
+        let loop_ms =
+            |f: &Frames| f.frames.len() as u64 * u64::from(f.timing.interval_hundredths) / 160;
+        assert_eq!(loop_ms(&fans), loop_ms(&strip));
+        // the brightest LED's color at the same moments: the same ring, every color in turn
+        let ring = |f: &Frames, at: f64| {
+            let frame = &f.frames[(at * f.frames.len() as f64) as usize];
+            let c = *frame
+                .iter()
+                .max_by_key(|c| c.iter().map(|&v| u32::from(v)).sum::<u32>())
+                .unwrap();
+            // compared by hue (ratios), since the ring's edge is dimmed
+            let top = f64::from(*c.iter().max().unwrap());
+            let off = |k: &[u8; 3]| {
+                (0..3)
+                    .map(|i| (f64::from(c[i]) / top - f64::from(k[i]) / 255.0).abs())
+                    .sum::<f64>()
+            };
+            (0..colors.len())
+                .min_by(|&a, &b| off(&colors[a]).total_cmp(&off(&colors[b])))
+                .unwrap()
+        };
+        let seen: Vec<_> = (0..4)
+            .map(|n| ring(&fans, (n as f64 + 0.3) / 4.0))
+            .collect();
+        assert_eq!(seen, [0, 1, 2, 3]);
+        assert_eq!(
+            seen,
+            (0..4)
+                .map(|n| ring(&strip, (n as f64 + 0.3) / 4.0))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
