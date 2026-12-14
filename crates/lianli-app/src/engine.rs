@@ -121,6 +121,9 @@ pub struct Config {
     /// Fans changed by hand since the active fan profile was picked.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fan_custom: BTreeMap<String, FanMode>,
+    /// Fans on a profile of their own (by name) rather than the active one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fan_profile_of: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lighting_profiles: Vec<crate::lighting_profiles::LightingProfile>,
     /// Whether the user wants RGBable to start with Windows: the registry entry is put back
@@ -171,6 +174,14 @@ impl Config {
     pub fn fan_modes(&self) -> fans::FanModes {
         fans::FanModes {
             profile: self.active_fan_profile().cloned(),
+            assigned: self
+                .fan_profile_of
+                .iter()
+                .filter_map(|(id, name)| {
+                    let profile = self.fan_profiles.iter().find(|p| &p.name == name)?;
+                    Some((id.clone(), profile.clone()))
+                })
+                .collect(),
             custom: self.fan_custom.clone(),
         }
     }
@@ -403,6 +414,8 @@ pub struct DeviceView {
     pub fan_mode: FanMode,
     /// Changed by hand since the fan profile was picked.
     pub fan_custom: bool,
+    /// The fan profile it's on.
+    pub fan_profile: String,
     pub effect: Option<Effect>,
     pub outer_effect: Option<Effect>,
     pub lane_effects: Vec<Option<Effect>>,
@@ -667,7 +680,7 @@ impl Engine {
     pub fn set_fan_mode(&self, id: &str, mode: FanMode) {
         let mode = fans::clean_fan_mode(mode);
         self.update_config(|c| {
-            let profile = c.active_fan_profile().map(|p| p.fan_mode(id));
+            let profile = c.fan_modes().profile_of(id).map(|p| p.fan_mode(id));
             if profile.as_ref() == Some(&mode) {
                 c.fan_custom.remove(id);
             } else {
@@ -677,16 +690,40 @@ impl Engine {
     }
 
     /// Makes the hand-changed fans part of the active profile.
+    /// Makes each hand-changed fan's setting part of the profile that fan is on.
     pub fn save_fan_custom(&self) {
         self.update_config(|c| {
             let custom = std::mem::take(&mut c.fan_custom);
-            if let Some(profile) = c.fan_profiles.get_mut(c.fan_profile) {
-                for (id, mode) in custom {
+            let active = c.fan_profile;
+            for (id, mode) in custom {
+                let index = c
+                    .fan_profile_of
+                    .get(&id)
+                    .and_then(|name| c.fan_profiles.iter().position(|p| &p.name == name))
+                    .unwrap_or(active);
+                if let Some(profile) = c.fan_profiles.get_mut(index) {
                     if mode == profile.all_fans {
                         profile.fans.remove(&id);
                     } else {
                         profile.fans.insert(id, mode);
                     }
+                }
+            }
+        });
+    }
+
+    /// Puts these fans on a profile of their own; the active profile puts them back on it.
+    pub fn assign_fan_profile(&self, ids: &[String], index: usize) {
+        self.update_config(|c| {
+            let Some(name) = c.fan_profiles.get(index).map(|p| p.name.clone()) else {
+                return;
+            };
+            for id in ids {
+                c.fan_custom.remove(id);
+                if index == c.fan_profile {
+                    c.fan_profile_of.remove(id);
+                } else {
+                    c.fan_profile_of.insert(id.clone(), name.clone());
                 }
             }
         });
@@ -730,6 +767,7 @@ impl Engine {
             if index < c.fan_profiles.len() {
                 c.fan_profile = index;
                 c.fan_custom.clear();
+                c.fan_profile_of.clear();
             }
         });
     }
@@ -747,8 +785,19 @@ impl Engine {
                     pump: PumpMode::Unchanged,
                 });
             profile.name = name.trim().chars().take(40).collect();
-            // the copy takes the fans as they run now, hand changes included
-            for (id, mode) in std::mem::take(&mut c.fan_custom) {
+            // the copy takes the fans as they run now: hand changes and fans on other
+            // profiles included
+            let modes = c.fan_modes();
+            let ids: Vec<String> = c
+                .fan_custom
+                .keys()
+                .chain(c.fan_profile_of.keys())
+                .cloned()
+                .collect();
+            c.fan_custom.clear();
+            c.fan_profile_of.clear();
+            for id in ids {
+                let mode = modes.get(&id);
                 if mode == profile.all_fans {
                     profile.fans.remove(&id);
                 } else {
@@ -767,7 +816,12 @@ impl Engine {
         }
         self.update_config(|c| {
             if let Some(profile) = c.fan_profiles.get_mut(index) {
-                profile.name = name;
+                let old = std::mem::replace(&mut profile.name, name.clone());
+                for assigned in c.fan_profile_of.values_mut() {
+                    if *assigned == old {
+                        *assigned = name.clone();
+                    }
+                }
             }
         });
     }
@@ -776,7 +830,8 @@ impl Engine {
     pub fn delete_fan_profile(&self, index: usize) {
         self.update_config(|c| {
             if c.fan_profiles.len() > 1 && index < c.fan_profiles.len() {
-                c.fan_profiles.remove(index);
+                let gone = c.fan_profiles.remove(index);
+                c.fan_profile_of.retain(|_, name| *name != gone.name);
                 if c.fan_profile > index || c.fan_profile == c.fan_profiles.len() {
                     c.fan_profile = c.fan_profile.saturating_sub(1);
                 }
@@ -1158,6 +1213,7 @@ impl Engine {
 
     pub fn devices(&self) -> Vec<DeviceView> {
         let config = self.config();
+        let fan_modes = config.fan_modes();
         let live: BTreeMap<String, DiscoveredDevice> = self
             .wireless
             .read()
@@ -1215,8 +1271,12 @@ impl Engine {
                     color,
                     rpm,
                     speed,
-                    fan_mode: config.fan_modes().get(&ctl.id),
+                    fan_mode: fan_modes.get(&ctl.id),
                     fan_custom: config.fan_custom.contains_key(&ctl.id),
+                    fan_profile: fan_modes
+                        .profile_of(&ctl.id)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_default(),
                     effect: saved.and_then(|s| s.effect.clone()),
                     outer_effect: saved.and_then(|s| s.outer_effect.clone()),
                     lane_effects: saved.map(|s| s.lanes.clone()).unwrap_or_default(),

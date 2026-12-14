@@ -64,17 +64,28 @@ impl FanProfile {
 #[derive(Debug, Clone, Default)]
 pub struct FanModes {
     pub profile: Option<FanProfile>,
+    /// Fans put on a profile of their own rather than the active one.
+    pub assigned: BTreeMap<String, FanProfile>,
     pub custom: BTreeMap<String, FanMode>,
 }
 
 impl FanModes {
     pub fn get(&self, id: &str) -> FanMode {
-        self.custom.get(id).cloned().unwrap_or_else(|| {
-            self.profile
-                .as_ref()
-                .map(|p| p.fan_mode(id))
-                .unwrap_or_default()
-        })
+        self.custom
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| self.profile_mode(id))
+    }
+
+    /// The fan's setting in the profile it's on, leaving hand changes aside.
+    pub fn profile_mode(&self, id: &str) -> FanMode {
+        self.profile_of(id)
+            .map(|p| p.fan_mode(id))
+            .unwrap_or_default()
+    }
+
+    pub fn profile_of(&self, id: &str) -> Option<&FanProfile> {
+        self.assigned.get(id).or(self.profile.as_ref())
     }
 }
 
@@ -208,6 +219,24 @@ pub fn default_curve() -> FanMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fan_follows_its_own_profile_then_its_hand_change() {
+        let profiles = starter_profiles();
+        let mut modes = FanModes {
+            profile: Some(profiles[0].clone()),
+            ..Default::default()
+        };
+        assert_eq!(modes.get("top"), profiles[0].all_fans);
+        modes.assigned.insert("top".into(), profiles[2].clone());
+        assert_eq!(modes.get("top"), profiles[2].all_fans);
+        assert_eq!(modes.get("side"), profiles[0].all_fans);
+        modes
+            .custom
+            .insert("top".into(), FanMode::Fixed { percent: 40 });
+        assert_eq!(modes.get("top"), FanMode::Fixed { percent: 40 });
+        assert_eq!(modes.profile_of("top").unwrap().name, "Performance");
+    }
 
     const RUNNING: Duration = Duration::from_secs(60);
 

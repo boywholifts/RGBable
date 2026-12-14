@@ -1298,6 +1298,11 @@ fn select_fan_profile(state: State<'_, AppState>, index: usize) {
 }
 
 #[tauri::command(async)]
+fn assign_fan_profile(state: State<'_, AppState>, ids: Vec<String>, index: usize) {
+    state.engine.assign_fan_profile(&ids, index);
+}
+
+#[tauri::command(async)]
 fn save_fan_custom(state: State<'_, AppState>) {
     state.engine.save_fan_custom();
 }
@@ -1990,6 +1995,7 @@ fn main() {
             set_pump_mode,
             select_fan_profile,
             save_fan_custom,
+            assign_fan_profile,
             restore_fan_profile,
             save_lighting_profile,
             apply_lighting_profile,

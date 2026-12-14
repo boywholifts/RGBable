@@ -12,6 +12,8 @@ let profileCount = 0;
 let activeProfile = 0;
 let profileNames = [];
 let profileCustom = false;
+/// Fans picked to put on a profile of their own.
+const selectedFans = new Set();
 let profileRestorable = false;
 
 let cpuStatus = null;
@@ -60,7 +62,8 @@ function renderMonitor(o) {
   $("#m-coolant").textContent = o.telemetry.coolant_c ?? "–";
   renderCpuTemp();
   const anyCustom = o.devices.some((d) => d.fan_custom);
-  const profileKey = JSON.stringify([o.fan_profiles, o.fan_profile, o.all_fans, anyCustom, o.fan_profile_restorable]);
+  const onProfiles = o.devices.filter((d) => d.kind === "fans").map((d) => [d.fan_profile, d.fan_custom]);
+  const profileKey = JSON.stringify([o.fan_profiles, o.fan_profile, o.all_fans, o.fan_profile_restorable, onProfiles]);
   const switched = profileKey !== fanProfileKey;
   if (switched) {
     fanProfileKey = profileKey;
@@ -83,7 +86,9 @@ function renderMonitor(o) {
     fanIds = ids;
     fanCards.clear();
     const grid = $("#m-fans");
+    for (const id of [...selectedFans]) if (!fans.some((d) => d.id === id)) selectedFans.delete(id);
     grid.replaceChildren(...fans.map((d) => fanCard(d)));
+    drawSelection();
     if (!fans.length) grid.append(el("div", { class: "empty" }, "No wireless fans connected."));
   }
   for (const d of fans) fanCards.get(d.id)?.update(d, o.telemetry.coolant_c);
@@ -99,22 +104,46 @@ async function profileAction(cmd, args, text) {
   refresh();
 }
 
+/// A profile button: with fans picked it puts just those on it, otherwise every fan.
+function pickProfile(index) {
+  const name = profileNames[index];
+  if (selectedFans.size) {
+    const ids = [...selectedFans];
+    selectedFans.clear();
+    const what = ids.length === 1 ? "1 fan" : `${ids.length} fans`;
+    return profileAction("assign_fan_profile", { ids, index }, `${what} on ${name}`);
+  }
+  profileAction("select_fan_profile", { index }, `All fans on ${name}`);
+}
+
+function drawSelection() {
+  for (const [id, card] of fanCards) card.select(selectedFans.has(id));
+  const n = selectedFans.size;
+  const hint = $("#fan-select-hint");
+  hint.hidden = n === 0;
+  if (n) {
+    const clear = el("button", { class: "btn mini ghost", onclick: () => { selectedFans.clear(); drawSelection(); } }, "Clear");
+    hint.replaceChildren(el("span", {}, `${n === 1 ? "1 fan" : `${n} fans`} picked: click a profile to put ${n === 1 ? "it" : "them"} on it.`), clear);
+  }
+  $("#fan-profiles").classList.toggle("picking", n > 0);
+}
+
 function renderProfiles() {
   $("#fan-profiles").replaceChildren(
     ...profileNames.map((name, index) =>
-      // the active one too: picking it puts hand-changed fans back on it
-      el("button", { class: index === activeProfile ? "on" : "", title: index === activeProfile && profileCustom ? `Put every fan back on ${name}` : "", onclick: () => (index !== activeProfile || profileCustom) && profileAction("select_fan_profile", { index }, `All fans on ${name}`) }, name),
+      el("button", { class: index === activeProfile ? "on" : "", title: `Put ${selectedFans.size ? "the picked fans" : "every fan"} on ${name}`, onclick: () => pickProfile(index) }, name),
     ),
   );
   const name = profileNames[activeProfile] ?? "profile";
   $("#fan-profile-save").hidden = !profileCustom;
-  $("#fan-profile-save").textContent = `Save custom to ${name}`;
+  $("#fan-profile-save").textContent = "Save custom changes";
+  $("#fan-profile-save").title = "Keep each hand-changed fan's setting in the profile it's on";
   $("#fan-profile-restore").hidden = !profileRestorable;
   $("#fan-profile-restore").textContent = `Restore ${name}'s defaults`;
   $("#fan-profile-delete").disabled = profileCount < 2;
 }
 
-$("#fan-profile-save").addEventListener("click", () => profileAction("save_fan_custom", {}, `Saved to ${profileNames[activeProfile]}`));
+$("#fan-profile-save").addEventListener("click", () => profileAction("save_fan_custom", {}, "Custom changes saved"));
 $("#fan-profile-restore").addEventListener("click", () => profileAction("restore_fan_profile", {}, `${profileNames[activeProfile]} restored`));
 $("#fan-profile-new").addEventListener("click", () =>
   promptName("New profile (a copy of this one)", "", (name) => name && profileAction("add_fan_profile", { name }, `${name} added`)),
@@ -177,10 +206,18 @@ function fanCard(d) {
   for (const [value, label] of choices) {
     seg.append(el("button", { "data-mode": value, onclick: () => choose(value) }, label));
   }
-  const custom = el("span", { class: "fan-custom", title: "Changed by hand. Click the profile to put this fan back on it." }, "Custom");
+  const custom = el("span", { class: "fan-custom", title: "Changed by hand. Pick a profile to put this fan back on it." }, "Custom");
+  const onProfile = el("span", { class: "fan-on-profile" }, d.fan_profile);
+  const tick = el("span", { class: "fan-tick", "aria-hidden": "true" });
 
   let coolant = null;
   let curve = null;
+
+  function toggle() {
+    if (selectedFans.has(d.id)) selectedFans.delete(d.id);
+    else selectedFans.add(d.id);
+    drawSelection();
+  }
 
   function choose(value) {
     if (value === mode.mode) return;
@@ -193,6 +230,7 @@ function fanCard(d) {
 
   function changed() {
     custom.hidden = false;
+    onProfile.hidden = true;
     sendFanMode(d.id, mode);
   }
 
@@ -226,7 +264,7 @@ function fanCard(d) {
   }
 
   const card = el("div", { class: "card fan-card" }, [
-    el("div", { class: "fan-head" }, [el("div", { class: "fan-name" }, [name, custom])]),
+    el("div", { class: "fan-head", title: "Click to pick this fan", onclick: toggle }, [el("div", { class: "fan-name" }, [tick, name]), onProfile, custom]),
     live,
     seg,
     body,
@@ -235,6 +273,8 @@ function fanCard(d) {
     update(device, celsius) {
       name.textContent = device.name;
       custom.hidden = !device.fan_custom;
+      onProfile.hidden = device.fan_custom;
+      onProfile.textContent = device.fan_profile;
       coolant = celsius ?? null;
       live.replaceChildren(
         ...device.rpm.map((rpm, i) => el("span", {}, `${rpm} rpm · ${device.speed[i] ?? "–"}%`)),
@@ -244,6 +284,9 @@ function fanCard(d) {
     set(next) {
       mode = next;
       draw();
+    },
+    select(on) {
+      card.classList.toggle("picked", on);
     },
   });
   draw();

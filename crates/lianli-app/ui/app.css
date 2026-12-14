@@ -160,7 +160,16 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .fan-head .btn { white-space: nowrap; flex-shrink: 0; }
 .fan-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fan-custom { color: #f5a524; font-size: 12px; font-weight: 600; border: 1px solid rgba(245, 165, 36, 0.45); border-radius: 999px; padding: 1px 8px; }
-.fan-custom[hidden] { display: none; }
+.fan-custom[hidden], .fan-on-profile[hidden] { display: none; }
+.fan-head { cursor: pointer; user-select: none; }
+.fan-on-profile { font-size: 12px; font-weight: 600; color: var(--accent); border: 1px solid rgba(139, 61, 255, 0.45); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.fan-tick { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--muted); flex-shrink: 0; display: inline-grid; place-items: center; }
+.fan-card.picked { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fan-card.picked .fan-tick { background: var(--accent); border-color: var(--accent); }
+.fan-card.picked .fan-tick::after { content: ""; width: 6px; height: 3px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
+.fan-select-hint { display: flex; align-items: center; gap: 10px; margin: -4px 0 12px; font-size: 13px; color: var(--text); }
+.fan-select-hint[hidden] { display: none; }
+#fan-profiles.picking button { box-shadow: inset 0 0 0 1px var(--accent); }
 .profile-bar .btn[hidden] { display: none; }
 .fan-head .card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fan-card .fanrow { margin-top: 0; }
