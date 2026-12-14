@@ -14,9 +14,51 @@ let profileNames = [];
 let profileCustom = false;
 let profileRestorable = false;
 
+let cpuStatus = null;
+let cpuBusy = false;
+
+/// The CPU temperature, read only while the Cooling page is open (the reading keeps a small
+/// administrator helper running). Offers the one-time setup when it isn't done.
+async function renderCpuTemp() {
+  if (cpuBusy || !$("#page-monitor").classList.contains("active")) return;
+  cpuBusy = true;
+  try {
+    cpuStatus ??= await invoke("cpu_temp_status");
+    const unit = $("#m-cpu-unit");
+    if (!cpuStatus.supported) {
+      $("#m-cpu").textContent = "–";
+      unit.textContent = "Intel CPUs only for now";
+      return;
+    }
+    if (!cpuStatus.task || !cpuStatus.pawnio) {
+      $("#m-cpu").textContent = "–";
+      const setup = el("button", { class: "btn mini ghost" }, "Set up");
+      setup.addEventListener("click", async () => {
+        setup.disabled = true;
+        setup.textContent = "Waiting for the administrator prompt…";
+        try {
+          await call("setup_cpu_temp", {}, "CPU temperature is set up");
+        } finally {
+          cpuStatus = null;
+        }
+      });
+      unit.replaceChildren(setup);
+      return;
+    }
+    const r = await invoke("oled_readings", { cpu: true });
+    $("#m-cpu").textContent = r.cpu_temp_c ?? "–";
+    unit.textContent = "°C";
+  } catch {
+    // no reading this time
+  } finally {
+    cpuBusy = false;
+  }
+}
+
 function renderMonitor(o) {
   $("#m-pump").textContent = o.telemetry.pump_rpm ?? "–";
   $("#m-coolant").textContent = o.telemetry.coolant_c ?? "–";
+  renderCpuTemp();
   const anyCustom = o.devices.some((d) => d.fan_custom);
   const profileKey = JSON.stringify([o.fan_profiles, o.fan_profile, o.all_fans, anyCustom, o.fan_profile_restorable]);
   const switched = profileKey !== fanProfileKey;
