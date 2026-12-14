@@ -423,7 +423,7 @@ textarea.code:focus { outline: 1px solid var(--accent); }
 
 /* OLED page */
 .oled-stage { display: flex; gap: 24px; align-items: center; padding: 22px; }
-.oled-frame { flex: 1.4; min-width: 0; padding: 14px; border-radius: 22px; background: linear-gradient(180deg, #1d1726, #0f0b14); border: 1px solid var(--line); box-shadow: inset 0 0 0 2px #0a070e, 0 0 40px rgba(139, 61, 255, .12); transition: box-shadow .2s; }
+.oled-frame { min-width: 0; padding: 14px; border-radius: 22px; background: linear-gradient(180deg, #1d1726, #0f0b14); border: 1px solid var(--line); box-shadow: inset 0 0 0 2px #0a070e, 0 0 40px rgba(139, 61, 255, .12); transition: box-shadow .2s; }
 .oled-frame.previewing { box-shadow: inset 0 0 0 2px #0a070e, 0 0 0 2px rgba(255, 176, 32, .5); }
 .oled-screen { position: relative; aspect-ratio: 2288 / 1080; background: #000; border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .oled-screen img, .oled-screen video { width: 100%; height: 100%; display: block; }
@@ -685,26 +685,32 @@ button, select, input, textarea { font-family: inherit; }
 .phone-info { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 .phone-url { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); word-break: break-all; user-select: text; }
 
-/* the sliders sit where the screen moves: height up the right side, tilt along the bottom
-   with 45° on the left, the way the screen turns */
-.pos-stage { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 12px 16px; margin-top: 12px; }
-.pos-view { position: relative; height: 220px; border-radius: 12px; background: radial-gradient(ellipse at 50% 30%, #1d1a2b, #0d0c14 70%); overflow: hidden; perspective: 700px; }
-.pos-track { position: absolute; left: 50%; top: 18px; bottom: 30px; width: 6px; transform: translateX(-50%); border-radius: 3px; background: #24212f; }
-.pos-floor { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: linear-gradient(#14121c, #0b0a10); border-top: 1px solid #262333; }
-.pos-screen { position: absolute; left: 50%; top: 50%; width: 92px; height: 132px; margin: -66px 0 0 -46px; transition: transform .35s ease; transform-style: preserve-3d; }
-.pos-glass { width: 100%; height: 100%; border-radius: 10px; border: 2px solid #3a3550; background: linear-gradient(160deg, #6b3df5 0%, #2a1a5e 45%, #120d22 100%); box-shadow: 0 0 24px rgba(139, 61, 255, .35); }
-.pos-lift { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.pos-lift-scale { display: flex; align-items: stretch; gap: 6px; height: 150px; }
-.pos-lift input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 100%; margin: 0; }
+/* the motor controls sit around the preview, where the screen moves: height up its right
+   side, tilt along the bottom with 45° on the left, the way the screen turns */
+.oled-view { flex: 1.4; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 12px; }
+.oled-view .oled-frame { grid-column: 1; grid-row: 1; }
+.oled-view .pos-ctl { display: none; }
+.oled-view.motors { grid-template-columns: minmax(0, 1fr) auto; }
+.oled-view.motors .pos-ctl { display: flex; }
+.oled-view .pos-home { display: none; }
+.oled-view.motors .pos-home { display: flex; }
+.pos-lift { grid-column: 2; grid-row: 1; flex-direction: column; align-items: center; gap: 6px; }
+.pos-lift-scale { display: flex; align-items: stretch; gap: 6px; flex: 1 1 0; min-height: 0; }
+.pos-lift input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: auto; min-height: 0; margin: 0; }
 .pos-lift .pos-ticks { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pos-tilt { grid-column: 1; grid-row: 2; display: flex; align-items: center; gap: 8px; }
+.pos-tilt { grid-column: 1; grid-row: 2; align-items: center; gap: 8px; padding: 0 4px; }
 .pos-tilt-scale { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pos-tilt input[type=range] { direction: rtl; width: 100%; margin: 0; }
 .pos-tilt .pos-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.pos-step { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--accent); background: transparent; color: var(--text); cursor: pointer; font-size: 13px; line-height: 1; }
+.pos-step { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--accent); background: transparent; color: var(--text); cursor: pointer; font-size: 13px; line-height: 1; flex-shrink: 0; }
 .pos-step:hover { background: rgba(139, 61, 255, .2); }
 .pos-value { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
-.pos-rows.disabled { opacity: .45; pointer-events: none; }
+.pos-home { grid-column: 2; grid-row: 2; align-self: center; justify-self: center; width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; align-items: center; justify-content: center; }
+.pos-home:hover { border-color: var(--accent); background: rgba(139, 61, 255, .2); }
+.pos-home:disabled { opacity: .45; cursor: default; }
+.pos-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pos-info[hidden] { display: none; }
+.pos-ctl.disabled { opacity: .45; pointer-events: none; }
 
 /* Phone control: opened in a phone's browser from RGBable's phone control */
 .remote #update-banner,

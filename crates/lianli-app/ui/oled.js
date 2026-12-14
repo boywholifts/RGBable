@@ -384,41 +384,46 @@ $("#oled-gpu").addEventListener("change", (e) =>
 // one is under way just change the target, and the screen goes on to it afterwards.
 const screenPos = { position: null, target: null, moving: false, calibrating: false };
 
-/// The values on the sliders, and the drawn screen moved to match: up and down for height,
-/// turned toward the left for tilt.
+/// The height and tilt controls sit around the preview, where the screen moves.
+function showMotors(on) {
+  $("#oled-position-card").hidden = !on;
+  $("#oled-view").classList.toggle("motors", on);
+}
+
 function showPosition() {
   const lift = Number($("#lift").value);
   const tilt = Number($("#tilt").value);
   $("#lift-value").textContent = `${lift > 0 ? "+" : ""}${lift} mm`;
   $("#tilt-value").textContent = `${tilt}°`;
-  $("#pos-screen").style.transform = `translateY(${-lift * 3.5}px) rotateY(${-tilt}deg)`;
 }
 
 function renderScreenPosition() {
   const p = screenPos.target || screenPos.position;
-  $(".pos-rows").classList.toggle("disabled", !screenPos.position || screenPos.calibrating);
+  document.querySelectorAll(".pos-ctl").forEach((c) => c.classList.toggle("disabled", !screenPos.position || screenPos.calibrating));
   $("#pos-calibrate").disabled = screenPos.moving;
   if (p) {
     $("#lift").value = String(p.lift_mm);
     $("#tilt").value = String(p.tilt_deg);
   }
   showPosition();
-  $("#pos-note").textContent = screenPos.calibrating
-    ? "Calibrating…"
+  const note = screenPos.calibrating
+    ? "Calibrating the screen position…"
     : screenPos.moving
-      ? "Moving…"
+      ? "Moving the screen…"
       : screenPos.position
-        ? "Raise, lower and tilt the screen with its motors."
-        : "Run Position calibration once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
+        ? ""
+        : "Click the home button by the preview once so RGBable knows where the screen is. It moves the screen to 0 mm and 0°.";
+  $("#pos-note").textContent = note;
+  $("#pos-note").hidden = !note;
 }
 
 async function loadScreenPosition() {
   try {
     const s = await invoke("screen_position");
-    $("#oled-position-card").hidden = !s.connected;
+    showMotors(s.connected);
     if (!screenPos.moving) screenPos.position = s.position;
   } catch {
-    $("#oled-position-card").hidden = true;
+    showMotors(false);
   }
   renderScreenPosition();
 }

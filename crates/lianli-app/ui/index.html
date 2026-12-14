@@ -174,11 +174,34 @@
       </header>
 
       <div class="card oled-stage">
-        <div class="oled-frame" id="oled-frame">
-          <div class="oled-canvas">
-            <div class="oled-screen" id="oled-screen"><div class="oled-empty">Nothing on the screen</div></div>
-            <div class="oled-readouts" id="oled-readouts"></div>
+        <div class="oled-view" id="oled-view">
+          <div class="oled-frame" id="oled-frame">
+            <div class="oled-canvas">
+              <div class="oled-screen" id="oled-screen"><div class="oled-empty">Nothing on the screen</div></div>
+              <div class="oled-readouts" id="oled-readouts"></div>
+            </div>
           </div>
+          <div class="pos-lift pos-ctl">
+            <button class="pos-step" id="lift-up" title="Raise 2 mm">▲</button>
+            <div class="pos-lift-scale">
+              <input type="range" id="lift" min="-10" max="8" step="2" value="0" aria-label="Height" />
+              <div class="pos-ticks"><span>+8</span><span>+2</span><span>−4</span><span>−10</span></div>
+            </div>
+            <button class="pos-step" id="lift-down" title="Lower 2 mm">▼</button>
+            <span class="pos-value" id="lift-value">0 mm</span>
+          </div>
+          <div class="pos-tilt pos-ctl">
+            <button class="pos-step" id="tilt-up" title="Tilt 5° more">«</button>
+            <div class="pos-tilt-scale">
+              <input type="range" id="tilt" min="0" max="45" step="5" value="0" aria-label="Tilt" />
+              <div class="pos-ticks"><span>45°</span><span>30°</span><span>15°</span><span>0°</span></div>
+            </div>
+            <button class="pos-step" id="tilt-down" title="Tilt 5° less">»</button>
+            <span class="pos-value" id="tilt-value">0°</span>
+          </div>
+          <button class="pos-home" id="pos-calibrate" title="Position calibration: moves both motors to their ends and back to 0 mm and 0°, so RGBable knows where the screen is" aria-label="Position calibration">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
+          </button>
         </div>
         <div class="oled-info">
           <div class="muted small" id="oled-caption">Now on the HydroShift</div>
@@ -207,44 +230,13 @@
           </div>
           <div class="muted small" id="oled-match-status"></div>
           <label class="check" title="With widgets or the desktop on the screen, ffmpeg re-encodes the video all the time. This moves that work from the CPU to the NVIDIA card's video encoder. If the screen stays black, turn it off."><input type="checkbox" id="oled-gpu" /> Encode on the graphics card (NVIDIA)</label>
+          <div class="pos-info" id="oled-position-card" hidden>
+            <span class="muted small" id="pos-note">Raise, lower and tilt the screen with its motors.</span>
+          </div>
           <p class="muted small">Shown landscape at 2288 × 1080. Fill crops the edges; Fit adds black bars. Each video is prepared for the screen once (it starts while you preview it), then plays straight away.</p>
         </div>
       </div>
 
-      <div class="card" id="oled-position-card" hidden>
-        <div class="readouts-head">
-          <div>
-            <h2>Screen position</h2>
-            <p class="muted small" id="pos-note">Raise, lower and tilt the screen with its motors.</p>
-          </div>
-          <button class="btn" id="pos-calibrate" title="Moves both motors to their ends and back to 0 mm and 0°, so RGBable knows where the screen is">Position calibration</button>
-        </div>
-        <div class="pos-rows pos-stage">
-          <div class="pos-view" aria-hidden="true">
-            <div class="pos-track"></div>
-            <div class="pos-screen" id="pos-screen"><div class="pos-glass"></div></div>
-            <div class="pos-floor"></div>
-          </div>
-          <div class="pos-lift">
-            <button class="pos-step" id="lift-up" title="Raise 2 mm">▲</button>
-            <div class="pos-lift-scale">
-              <input type="range" id="lift" min="-10" max="8" step="2" value="0" aria-label="Height" />
-              <div class="pos-ticks"><span>+8</span><span>+2</span><span>−4</span><span>−10</span></div>
-            </div>
-            <button class="pos-step" id="lift-down" title="Lower 2 mm">▼</button>
-            <span class="pos-value" id="lift-value">0 mm</span>
-          </div>
-          <div class="pos-tilt">
-            <button class="pos-step" id="tilt-up" title="Tilt 5° more">«</button>
-            <div class="pos-tilt-scale">
-              <input type="range" id="tilt" min="0" max="45" step="5" value="0" aria-label="Tilt" />
-              <div class="pos-ticks"><span>45°</span><span>30°</span><span>15°</span><span>0°</span></div>
-            </div>
-            <button class="pos-step" id="tilt-down" title="Tilt 5° less">»</button>
-            <span class="pos-value" id="tilt-value">0°</span>
-          </div>
-        </div>
-      </div>
       <div class="card" id="oled-monitor-card">
         <div class="readouts-head">
           <div>
