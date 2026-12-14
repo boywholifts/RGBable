@@ -1106,6 +1106,42 @@ fn strimer_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Fra
 /// aim lower.
 const STRIMER_DRIZZLE_BUDGET: usize = 2048;
 
+/// Twinkle on a wireless device, timed like RGBable's Twinkle on every other device (Lian
+/// Li's own runs about 1.7 times slower) and as many frames as fit, so it fades smoothly.
+fn wireless_twinkle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
+    const BLOCK: usize = 26;
+    const BUDGET: usize = 2400;
+    let effect = lighting.primary()?;
+    if effect.generic().kind != EffectKind::Twinkle
+        || lighting.inner.as_ref() != lighting.outer.as_ref() && lighting.outer.is_some()
+        || lighting.lanes.iter().flatten().any(|e| e != effect)
+        || effect.travel_span().is_some()
+        || effect.turn.is_some()
+    {
+        return None;
+    }
+    let effect = effect.generic();
+    let leds = usize::from(profile.led_count);
+    let mut best = None;
+    for count in [128usize, 100, 80, 64, 48] {
+        let frames = Frames {
+            frames: (0..count)
+                .map(|n| effect.twinkle_blocks(leds, BLOCK, n as f32 / count as f32))
+                .collect(),
+            timing: RgbPlaybackTiming {
+                interval_hundredths: (u64::from(effect.period_ms()) * 160 / count as u64) as u32,
+                ..Default::default()
+            },
+        };
+        let fits = frames.compressed_len().is_ok_and(|len| len <= BUDGET);
+        best = Some(frames);
+        if fits {
+            break;
+        }
+    }
+    best
+}
+
 /// Duel on a Strimer, which L-Connect doesn't have there (see [`duel_frames`]).
 fn strimer_duel(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Frames> {
     let lanes = lane_count(Some(profile));
@@ -1140,7 +1176,8 @@ pub fn wireless_frames(
 ) -> Result<Frames> {
     let twins = profile.map(|p| native_versions(lighting, p));
     if let Some((mut native, p)) = profile.and_then(|p| {
-        lianli_frames(twins.as_ref().unwrap_or(lighting), base, p)
+        wireless_twinkle(lighting, p)
+            .or_else(|| lianli_frames(twins.as_ref().unwrap_or(lighting), base, p))
             .or_else(|| strimer_duel(lighting, p))
             .or_else(|| strimer_drizzle(lighting, p))
             .or_else(|| fan_drizzle(lighting, p))
@@ -1807,6 +1844,24 @@ mod tests {
         let len = frames.compressed_len().unwrap();
         assert!(len <= STRIMER_DRIZZLE_BUDGET, "{len}");
         assert_eq!(frames.frames.len() % (2 * lane_len), 0);
+    }
+
+    #[test]
+    fn twinkle_on_wireless_fans_is_smooth_fits_and_keeps_rgbables_speed() {
+        let twinkle = Effect {
+            kind: EffectKind::Twinkle,
+            colors: vec![[255, 255, 255], [0, 200, 255]],
+            ..Effect::default()
+        };
+        let frames = wireless_twinkle(&Lighting::whole(twinkle.clone()), sl_v4(3)).unwrap();
+        assert!(frames.frames.len() >= 100, "{}", frames.frames.len());
+        assert!(frames.compressed_len().unwrap() <= 2400);
+        let loop_ms =
+            frames.frames.len() as u64 * u64::from(frames.timing.interval_hundredths) / 160;
+        assert!(
+            loop_ms.abs_diff(u64::from(twinkle.period_ms())) < 50,
+            "{loop_ms}"
+        );
     }
 
     #[test]

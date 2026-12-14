@@ -222,25 +222,24 @@ const EFFECT_ICONS = {
     },
   },
   ripple: {
-    still: 0.8,
+    still: 0.78,
     draw(g, t) {
-      for (let x = 0; x < 16; x++) for (let y = 9; y < 16; y++) iconPx(g, x, y, "#14213d");
-      const p = (t * 0.8) % 1;
-      if (p < 0.3) {
-        const y = Math.round(1 + p * 26);
-        iconPx(g, 8, y, "#9fe8ff");
-        iconPx(g, 8, y - 1, "#4fb6e8");
-      } else {
-        const r = (p - 0.3) * 11;
-        for (const [rr, c] of [[r, "#7fe0ff"], [r - 2.6, "#3f9fd8"], [r - 5.2, "#2a6fb0"]]) {
-          if (rr < 0.6) continue;
-          for (let a = 0; a < 48; a++) {
-            const an = (a / 48) * Math.PI * 2;
-            iconPx(g, Math.round(8 + rr * Math.cos(an)), Math.round(12 + rr * 0.42 * Math.sin(an)), c);
+      // seen from above: rings spreading out over the water from where a drop landed
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) iconPx(g, x, y, (x * 3 + y * 5) % 11 ? "#173a6a" : "#1c4680");
+      const p = (t * 0.7) % 1;
+      for (let ring = 0; ring < 3; ring++) {
+        const r = p * 10 - ring * 2.6;
+        if (r < 2 || r > 9) continue;
+        const fade = 1 - r / 9;
+        for (let y = 0; y < 16; y++) {
+          for (let x = 0; x < 16; x++) {
+            const d = Math.hypot(x - 7.5, y - 7.5);
+            if (Math.abs(d - r) < 0.6) iconPx(g, x, y, `rgba(170,230,255,${0.25 + fade * 0.7})`);
+            else if (Math.abs(d - (r - 0.9)) < 0.45) iconPx(g, x, y, `rgba(10,30,60,${fade * 0.55})`);
           }
         }
-        if (p < 0.42) iconPx(g, 8, 10 - Math.round((p - 0.3) * 30), "#bff2ff");
       }
+      if (p < 0.12) for (const [x, y] of [[7, 7], [8, 7], [7, 8], [8, 8]]) iconPx(g, x, y, "#e8fbff");
     },
   },
   twinkle: {
@@ -346,13 +345,28 @@ const EFFECT_ICONS = {
   starry_night: {
     still: 0.6,
     draw(g, t) {
-      iconSprite(g, ["..aaa.", ".aa...", "aa....", "aa....", "aa....", ".aa...", "..aaa."], { a: "#fff3c0" }, 9, 1);
-      const stars = [[2, 2], [5, 5], [1, 9], [4, 12], [8, 10], [12, 13], [14, 9], [7, 2], [11, 10]];
-      stars.forEach(([x, y], i) => {
-        const l = 0.5 + 0.5 * Math.sin(t * (2 + (i % 3)) + i * 1.7);
-        iconPx(g, x, y, `rgba(216,208,255,${0.25 + l * 0.75})`);
-        if (l > 0.92) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) iconPx(g, x + dx, y + dy, "rgba(216,208,255,.35)");
-      });
+      // after Van Gogh: a swirling blue sky, haloed stars and moon, a cypress and a village
+      const blues = ["#1b2f6b", "#24408a", "#2f56a8", "#4a78c8", "#7fa6e0"];
+      for (let y = 0; y < 11; y++) {
+        for (let x = 0; x < 16; x++) {
+          const swirl = Math.sin((x + y * 0.6) * 0.9 - t * 1.6) + Math.sin(Math.hypot(x - 7, y - 5) * 1.3 - t * 2.2);
+          iconPx(g, x, y, blues[Math.max(0, Math.min(4, Math.round(swirl + 2)))]);
+        }
+      }
+      const glow = 0.6 + 0.4 * Math.sin(t * 2.5);
+      for (const [cx, cy, r] of [[12.5, 3, 2.6], [5, 2, 1.3], [8, 6, 1.1], [3, 7, 1]]) {
+        for (let y = 0; y < 11; y++) {
+          for (let x = 0; x < 16; x++) {
+            const d = Math.hypot(x - cx, y - cy);
+            if (d < r * 0.6) iconPx(g, x, y, "#fff1a0");
+            else if (d < r + 0.6) iconPx(g, x, y, `rgba(240,210,90,${0.55 * glow})`);
+          }
+        }
+      }
+      iconSprite(g, [".aa.", "ab..", "ab..", "ab..", ".aa."], { a: "#ffe27a", b: "#f2c43c" }, 11, 1);
+      for (let y = 9; y < 16; y++) for (let x = 0; x < 16; x++) iconPx(g, x, y, y < 11 ? "#22305a" : "#152040");
+      iconSprite(g, ["..a.......a.....", ".aab..a..aab..a.", ".bbb.aab.bbb.aab", ".bcb.bbb.bcb.bbb"], { a: "#3a3a52", b: "#2a2a40", c: "#ffd060" }, 0, 12);
+      iconSprite(g, ["..a..", "..a..", ".aba.", ".aba.", ".aba.", "aabaa", "aabaa", "abbba", "abbba", "abbba", "aabaa", ".aaa.", ".aaa."], { a: "#14261a", b: "#21402a" }, 0, 3);
     },
   },
 };

@@ -459,6 +459,22 @@ impl Effect {
 
     /// Drizzle along one track of `len` LEDs at `phase`; tracks with different `zone`s drop
     /// at different times.
+    /// Twinkle for a wireless device: random sparkles don't compress, so every `block` LEDs
+    /// reuse one sparkle pattern, turned round a few LEDs each time, in four brightness
+    /// steps. That fits a smooth loop in a wireless upload.
+    pub fn twinkle_blocks(&self, leds: usize, block: usize, phase: f32) -> Vec<[u8; 3]> {
+        let colors = self.colors();
+        let t = phase.rem_euclid(1.0);
+        (0..leds)
+            .map(|i| {
+                let led = (i % block + (i / block) * 7) % block;
+                let lit =
+                    twinkle(colors, t, led).map(|v| ((u32::from(v) * 3 + 127) / 255 * 85) as u8);
+                scale(lit, self.brightness)
+            })
+            .collect()
+    }
+
     pub fn drizzle_track(&self, len: usize, zone: usize, phase: f32) -> Vec<[u8; 3]> {
         let colors = self.colors();
         let over = self.kind == EffectKind::DrizzleOver;
