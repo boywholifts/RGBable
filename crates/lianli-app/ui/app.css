@@ -68,6 +68,15 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 main { overflow-y: auto; padding: 28px 34px 40px; }
 .page { display: none; max-width: 1100px; }
 .page.active { display: block; }
+#page-oled { max-width: none; }
+#page-oled > .page-head, .oled-main { max-width: 1100px; }
+/* with room to spare the library sits beside the screen settings */
+@media (min-width: 1800px) {
+  .oled-layout { display: grid; grid-template-columns: minmax(0, 1100px) minmax(340px, 1fr); gap: 24px; align-items: start; }
+  #page-oled > .page-head { max-width: none; }
+  .oled-lib { position: sticky; top: 0; max-height: calc(100vh - 68px); overflow-y: auto; padding-right: 4px; }
+  .oled-lib .lights-head { margin-top: 0; }
+}
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; }
 h1 { font-size: 26px; margin: 0 0 4px; font-weight: 700; }
 h2 { font-size: 15px; margin: 26px 0 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
@@ -698,14 +707,14 @@ button, select, input, textarea { font-family: inherit; }
 
 /* the motor controls sit around the preview, where the screen moves: height up its right
    side, tilt along the bottom with 45° on the left, the way the screen turns */
-.oled-view { flex: 1.4; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 12px; }
+.oled-view { flex: 2; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 4px; }
 .oled-view .oled-frame { grid-column: 1; grid-row: 1; }
 .oled-view .pos-ctl { display: none; }
 .oled-view.motors { grid-template-columns: minmax(0, 1fr) auto; }
 .oled-view.motors .pos-ctl { display: flex; }
 .oled-view .pos-home { display: none; }
 .oled-view.motors .pos-home { display: flex; }
-.pos-lift { grid-column: 2; grid-row: 1; flex-direction: column; align-items: center; gap: 6px; padding: 0 30px; }
+.pos-lift { grid-column: 2; grid-row: 1; flex-direction: column; align-items: center; gap: 6px; padding: 0 26px 0 0; }
 .pos-lift-scale { position: relative; display: flex; justify-content: center; flex: 1 1 0; min-height: 0; }
 .pos-lift input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: auto; min-height: 0; margin: 0; }
 .pos-lift .pos-ticks { position: absolute; left: calc(50% + 16px); top: 8px; bottom: 8px; display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; line-height: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
