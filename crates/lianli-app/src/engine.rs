@@ -118,6 +118,9 @@ pub struct Config {
     pub fan_profiles: Vec<FanProfile>,
     #[serde(default)]
     pub fan_profile: usize,
+    /// Fans changed by hand since the active fan profile was picked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fan_custom: BTreeMap<String, FanMode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lighting_profiles: Vec<crate::lighting_profiles::LightingProfile>,
     /// Whether the user wants RGBable to start with Windows: the registry entry is put back
@@ -163,6 +166,21 @@ impl Config {
 
     pub fn active_fan_profile(&self) -> Option<&FanProfile> {
         self.fan_profiles.get(self.fan_profile)
+    }
+
+    pub fn fan_modes(&self) -> fans::FanModes {
+        fans::FanModes {
+            profile: self.active_fan_profile().cloned(),
+            custom: self.fan_custom.clone(),
+        }
+    }
+
+    /// Whether the active profile is a starter one that has been changed since.
+    pub fn fan_profile_restorable(&self) -> bool {
+        self.active_fan_profile().is_some_and(|p| {
+            fans::starter_profile(&p.name)
+                .is_some_and(|s| s.all_fans != p.all_fans || !p.fans.is_empty() || s.pump != p.pump)
+        })
     }
 
     fn add_fan_profiles(&mut self) {
@@ -383,6 +401,8 @@ pub struct DeviceView {
     /// Current speed of each fan, in percent.
     pub speed: Vec<u8>,
     pub fan_mode: FanMode,
+    /// Changed by hand since the fan profile was picked.
+    pub fan_custom: bool,
     pub effect: Option<Effect>,
     pub outer_effect: Option<Effect>,
     pub lane_effects: Vec<Option<Effect>>,
@@ -570,13 +590,10 @@ impl Engine {
             master_clock(wireless);
             let board = wireless.motherboard_pwm();
             let coolant = self.last_coolant.read().map(|(c, at)| (c, at.elapsed()));
-            let profile = self.config.lock().active_fan_profile().cloned();
+            let modes = self.config.lock().fan_modes();
             let mut needs_board = false;
             for device in wireless.devices().into_iter().filter(|d| d.fan_count > 0) {
-                let mode = profile
-                    .as_ref()
-                    .map(|p| p.fan_mode(&device.mac_str()))
-                    .unwrap_or_default();
+                let mode = modes.get(&device.mac_str());
                 let board_driven =
                     mode == FanMode::Motherboard && device.fan_type.supports_hw_mobo_sync();
                 let result = match fans::decide(&mode, board, coolant, self.started.elapsed()) {
@@ -613,7 +630,7 @@ impl Engine {
             }
             warned_no_signal = needs_board;
 
-            let pump = profile.map(|p| p.pump).unwrap_or_default();
+            let pump = modes.profile.as_ref().map(|p| p.pump).unwrap_or_default();
             let due = pump_sent
                 .as_ref()
                 .is_none_or(|(sent, at)| *sent != pump || at.elapsed() >= Self::PUMP_REFRESH);
@@ -645,13 +662,45 @@ impl Engine {
         });
     }
 
+    /// A fan changed by hand: a custom setting on top of the profile, which the profile
+    /// itself keeps as it was.
     pub fn set_fan_mode(&self, id: &str, mode: FanMode) {
         let mode = fans::clean_fan_mode(mode);
-        self.edit_fan_profile(|p| {
-            if mode == p.all_fans {
-                p.fans.remove(id);
+        self.update_config(|c| {
+            let profile = c.active_fan_profile().map(|p| p.fan_mode(id));
+            if profile.as_ref() == Some(&mode) {
+                c.fan_custom.remove(id);
             } else {
-                p.fans.insert(id.to_string(), mode);
+                c.fan_custom.insert(id.to_string(), mode);
+            }
+        });
+    }
+
+    /// Makes the hand-changed fans part of the active profile.
+    pub fn save_fan_custom(&self) {
+        self.update_config(|c| {
+            let custom = std::mem::take(&mut c.fan_custom);
+            if let Some(profile) = c.fan_profiles.get_mut(c.fan_profile) {
+                for (id, mode) in custom {
+                    if mode == profile.all_fans {
+                        profile.fans.remove(&id);
+                    } else {
+                        profile.fans.insert(id, mode);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Puts a starter profile (Quiet, Standard, Performance) back as a new install has it.
+    pub fn restore_fan_profile(&self) {
+        self.update_config(|c| {
+            let index = c.fan_profile;
+            if let Some(profile) = c.fan_profiles.get_mut(index) {
+                if let Some(starter) = fans::starter_profile(&profile.name) {
+                    *profile = starter;
+                    c.fan_custom.clear();
+                }
             }
         });
     }
@@ -675,10 +724,12 @@ impl Engine {
         self.edit_fan_profile(|p| p.pump = mode);
     }
 
+    /// Picking a profile, the active one included, puts every fan on it again.
     pub fn select_fan_profile(&self, index: usize) {
         self.update_config(|c| {
             if index < c.fan_profiles.len() {
                 c.fan_profile = index;
+                c.fan_custom.clear();
             }
         });
     }
@@ -696,6 +747,14 @@ impl Engine {
                     pump: PumpMode::Unchanged,
                 });
             profile.name = name.trim().chars().take(40).collect();
+            // the copy takes the fans as they run now, hand changes included
+            for (id, mode) in std::mem::take(&mut c.fan_custom) {
+                if mode == profile.all_fans {
+                    profile.fans.remove(&id);
+                } else {
+                    profile.fans.insert(id, mode);
+                }
+            }
             c.fan_profiles.push(profile);
             c.fan_profile = c.fan_profiles.len() - 1;
         });
@@ -920,7 +979,7 @@ impl Engine {
         let mut last_read = Instant::now() - READ_RPM;
         loop {
             let coolant = self.last_coolant.read().map(|(c, at)| (c, at.elapsed()));
-            let profile = self.config.lock().active_fan_profile().cloned();
+            let modes = self.config.lock().fan_modes();
             let parts = self.wired.read().clone();
             let read_now = last_read.elapsed() >= READ_RPM;
             for part in &parts {
@@ -931,10 +990,7 @@ impl Engine {
                 if read_now {
                     *part.rpm.lock() = fan.rpm();
                 }
-                let mode = profile
-                    .as_ref()
-                    .map(|p| p.fan_mode(&part.id))
-                    .unwrap_or_default();
+                let mode = modes.get(&part.id);
                 let duty = match fans::decide(&mode, None, coolant, self.started.elapsed()) {
                     Decision::Duty(duty) => Some(duty),
                     Decision::KeepUnlessStopped => None,
@@ -961,7 +1017,7 @@ impl Engine {
                 last_read = Instant::now();
             }
 
-            let pump = profile.map(|p| p.pump).unwrap_or_default();
+            let pump = modes.profile.as_ref().map(|p| p.pump).unwrap_or_default();
             let due = pump_sent
                 .as_ref()
                 .is_none_or(|(last, at)| *last != pump || at.elapsed() >= RESEND);
@@ -1159,10 +1215,8 @@ impl Engine {
                     color,
                     rpm,
                     speed,
-                    fan_mode: config
-                        .active_fan_profile()
-                        .map(|p| p.fan_mode(&ctl.id))
-                        .unwrap_or_default(),
+                    fan_mode: config.fan_modes().get(&ctl.id),
+                    fan_custom: config.fan_custom.contains_key(&ctl.id),
                     effect: saved.and_then(|s| s.effect.clone()),
                     outer_effect: saved.and_then(|s| s.outer_effect.clone()),
                     lane_effects: saved.map(|s| s.lanes.clone()).unwrap_or_default(),

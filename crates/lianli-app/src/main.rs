@@ -85,6 +85,8 @@ struct Overview {
     /// LCD fan screens connected right now; the Fan screens page shows only when there are some.
     fan_screens: usize,
     all_fans: fans::FanMode,
+    /// The active profile is a starter one that was changed and can be put back.
+    fan_profile_restorable: bool,
     pump: fans::PumpMode,
     pump_range: (u16, u16),
 }
@@ -143,6 +145,7 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         startup_dark: config.startup_dark,
         all_off: config.all_off,
         fan_screens: state.engine.fan_screens.count(),
+        fan_profile_restorable: config.fan_profile_restorable(),
         all_fans: config
             .active_fan_profile()
             .map(|p| p.all_fans.clone())
@@ -1295,6 +1298,16 @@ fn select_fan_profile(state: State<'_, AppState>, index: usize) {
 }
 
 #[tauri::command(async)]
+fn save_fan_custom(state: State<'_, AppState>) {
+    state.engine.save_fan_custom();
+}
+
+#[tauri::command(async)]
+fn restore_fan_profile(state: State<'_, AppState>) {
+    state.engine.restore_fan_profile();
+}
+
+#[tauri::command(async)]
 fn add_fan_profile(state: State<'_, AppState>, name: String) {
     state.engine.add_fan_profile(&name);
 }
@@ -1976,6 +1989,8 @@ fn main() {
             set_all_fan_modes,
             set_pump_mode,
             select_fan_profile,
+            save_fan_custom,
+            restore_fan_profile,
             save_lighting_profile,
             apply_lighting_profile,
             rename_lighting_profile,

@@ -59,6 +59,30 @@ impl FanProfile {
     }
 }
 
+/// What each fan runs: the active profile's setting, unless the fan was changed by hand
+/// since the profile was picked (a custom setting, cleared by picking a profile).
+#[derive(Debug, Clone, Default)]
+pub struct FanModes {
+    pub profile: Option<FanProfile>,
+    pub custom: BTreeMap<String, FanMode>,
+}
+
+impl FanModes {
+    pub fn get(&self, id: &str) -> FanMode {
+        self.custom.get(id).cloned().unwrap_or_else(|| {
+            self.profile
+                .as_ref()
+                .map(|p| p.fan_mode(id))
+                .unwrap_or_default()
+        })
+    }
+}
+
+/// The starter profile by this name, as a new install has it.
+pub fn starter_profile(name: &str) -> Option<FanProfile> {
+    starter_profiles().into_iter().find(|p| p.name == name)
+}
+
 /// The profiles a new install starts with; Standard, the active one, leaves fans on the
 /// motherboard and the pump alone, as before profiles existed.
 pub fn starter_profiles() -> Vec<FanProfile> {

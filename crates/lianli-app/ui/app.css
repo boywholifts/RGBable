@@ -158,8 +158,10 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .fan-card { display: flex; flex-direction: column; gap: 12px; }
 .fan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .fan-head .btn { white-space: nowrap; flex-shrink: 0; }
-.fan-head-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.fan-own { color: var(--warn, #f5a524); }
+.fan-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fan-custom { color: #f5a524; font-size: 12px; font-weight: 600; border: 1px solid rgba(245, 165, 36, 0.45); border-radius: 999px; padding: 1px 8px; }
+.fan-custom[hidden] { display: none; }
+.profile-bar .btn[hidden] { display: none; }
 .fan-head .card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fan-card .fanrow { margin-top: 0; }
 .fan-fixed { display: flex; align-items: center; gap: 12px; }

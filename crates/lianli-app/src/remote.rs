@@ -384,6 +384,8 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         rename_lighting_profile [state] { name: String, to: String } res;
         delete_lighting_profile [state] { name: String } val;
         select_fan_profile [state] { index: usize } val;
+        save_fan_custom [state] {} val;
+        restore_fan_profile [state] {} val;
         add_fan_profile [state] { name: String } val;
         rename_fan_profile [state] { index: usize, name: String } val;
         delete_fan_profile [state] { index: usize } val;
