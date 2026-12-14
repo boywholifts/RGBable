@@ -241,8 +241,7 @@ function deviceRow(l) {
     e.stopPropagation();
     deviceMenu(l, more);
   });
-  const box = swatch(l.color, (rgb) => call("set_color", { id: l.id, color: rgb }, `${l.name} updated`).then(rerender), l.effect || l.outer_effect);
-  box.addEventListener("click", (e) => e.stopPropagation());
+  const box = swatch(l.color, null, l.effect || l.outer_effect);
   const power = el("button", { class: "icon-btn switchable power-btn" + (l.off ? "" : " on"), title: l.off ? "Off: click to turn on" : "Turn off" }, icon("power"));
   power.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -307,8 +306,11 @@ function groupSection(key, title, members, g) {
   const look = groupLook(members, g);
   const head = el("div", { class: "group-head" }, [toggle]);
   if (g) {
-    const box = swatch(look.color, (rgb) => call("set_group_color", { group: g.id, color: rgb }, `${g.name} updated`).finally(rerender), look.effect);
-    box.addEventListener("click", (e) => e.stopPropagation());
+    const box = swatch(look.color, null, look.effect);
+    box.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openDrawer({ type: "group", id: g.id });
+    });
     head.append(box);
   }
   head.append(
@@ -389,11 +391,9 @@ function renderEverything(o) {
   const shared = commonEffect(o.lights);
   const synced = o.lights.filter((l) => l.sync).length;
   const card = $("#everything");
-  const box = swatch(shared ? shared.color : [128, 0, 255], (rgb) =>
-    call("set_all", { effect: { kind: "static", colors: [rgb], speed: 3, brightness: 100, reverse: false }, includeOpenrgb: true }, "All devices updated").then(rerender),
+  const box = swatch(shared ? shared.color : [128, 0, 255], null,
     shared ? shared.effect || shared.outer_effect : mixedLook(o.lights.filter((l) => l.sync)).effect);
   box.classList.add("big");
-  box.addEventListener("click", (e) => e.stopPropagation());
   card.replaceChildren(
     box,
     el("div", { class: "row-text" }, [
@@ -450,7 +450,7 @@ $("#group-new").addEventListener("click", () =>
 // ---------------------------------------------------------------- effect panel
 
 const drawer = { open: false, target: null, category: "basic", kind: "static", mode: null, custom: null, side: "both", laneMode: false, picked: [], colors: ["#8000ff"], speed: 3, brightness: 100, reverse: false, direction: null, trail: null };
-const drawerPreview = previewPlayer($("#d-preview"), 30);
+const drawerPreview = previewPlayer($("#d-preview"), 24);
 
 function targetLights() {
   if (!last || !drawer.target) return [];

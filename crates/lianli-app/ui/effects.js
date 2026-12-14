@@ -86,10 +86,13 @@ function effectColors(effect) {
 }
 
 /// A color box. With an effect it shows the effect's colors moving; picking a color sets a plain color.
+/// Without `onPick` it only shows, for thumbnails that open the effect panel instead.
 function swatch(color, onPick, effect) {
   const input = el("input", { type: "color", value: rgbToHex(color) });
+  if (!onPick) input.disabled = true;
   const animated = effect && effect.kind !== "static";
-  const label = el("label", { class: "swatch", title: animated ? `${kindLabelOf(effect)}: pick a color to replace it` : "Pick a color" }, input);
+  const title = !onPick ? (effect ? kindLabelOf(effect) : "") : animated ? `${kindLabelOf(effect)}: pick a color to replace it` : "Pick a color";
+  const label = el("label", { class: "swatch", title }, input);
   label.style.setProperty("--glow", rgbToHex(color));
   if (animated) {
     const colors = effectColors(effect);
@@ -154,19 +157,28 @@ function segmented(options, value, onChange) {
 function previewPlayer(canvas, strip) {
   const player = { frames: [], interval: 40, index: 0, timer: null, seq: 0 };
   const drawStrip = () => {
+    // drawn at the size it's shown, so the LEDs stay round however wide the panel is
+    const ratio = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
+    if (!w || !h) return;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
     const ctx = canvas.getContext("2d");
-    const w = canvas.width, h = canvas.height;
     ctx.clearRect(0, 0, w, h);
     const frame = player.frames[player.index] || [];
     const step = w / strip;
+    const r = Math.min(step * 0.32, h * 0.34);
     for (let i = 0; i < strip; i++) {
-      const c = frame[i] || [26, 22, 36];
-      const color = `rgb(${c[0]},${c[1]},${c[2]})`;
+      const c = frame[i] || [0, 0, 0];
+      const off = Math.max(...c) < 14;
+      const color = off ? "#221d2e" : `rgb(${c[0]},${c[1]},${c[2]})`;
       ctx.shadowColor = color;
-      ctx.shadowBlur = step * 0.7;
+      ctx.shadowBlur = off ? 0 : r * 2.2;
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(step * (i + 0.5), h / 2, step * 0.3, 0, Math.PI * 2);
+      ctx.arc(step * (i + 0.5), h / 2, r, 0, Math.PI * 2);
       ctx.fill();
     }
   };
