@@ -1031,6 +1031,16 @@ impl WirelessController {
             .map_or(0, |health| health.identity_changes)
     }
 
+    /// Whether the receiver has reported this device in the last few seconds. When it
+    /// hasn't (RX polls failing, the dongle being reset), whether an upload landed can't be
+    /// told either way.
+    pub fn heard_recently(&self, mac: &[u8; 6]) -> bool {
+        self.device_health
+            .lock()
+            .get(mac)
+            .is_some_and(|h| h.raw_seen.elapsed() <= ACK_FRESHNESS)
+    }
+
     pub fn rgb_upload_applied(&self, mac: &[u8; 6], effect_index: [u8; 4]) -> bool {
         // A matching firmware index can survive a daemon restart without a local upload.
         if self.desired_effects.lock().get(mac) != Some(&effect_index) {

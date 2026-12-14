@@ -1587,6 +1587,7 @@ impl Engine {
         // A confirmed device only counts as having lost its lighting after several
         // checks in a row, so stale discovery data cannot trigger a re-send storm.
         const STRIKES: u8 = 2;
+        const UNHEARD_WAIT: Duration = Duration::from_secs(15);
         const SHRINK_AFTER_SENDS: u8 = 2;
         // A shrunk effect usually comes from a crowded radio (every device uploading at
         // once, as on start or when the lighting follows a new OLED video), so the full one
@@ -1660,7 +1661,12 @@ impl Engine {
                             None
                         } else if sent.elapsed() < CONFIRM_WAIT {
                             None
+                        } else if !wireless.heard_recently(&mac) && sent.elapsed() < UNHEARD_WAIT {
+                            // the receiver hasn't reported it lately, so whether it landed
+                            // can't be told: wait for word rather than count a miss
+                            None
                         } else if *sends >= SHRINK_AFTER_SENDS
+                            && wireless.heard_recently(&mac)
                             && !ctl.shown_lighting().is_static()
                             && shrink.get(&mac).copied().unwrap_or(0) < MAX_SHRINK
                         {
@@ -1670,6 +1676,17 @@ impl Engine {
                             warn!(
                                 "{}: effect not confirmed, retrying it smaller (level {level})",
                                 ctl.id
+                            );
+                            // counted afresh at the new size, so an upload that can't even
+                            // be prepared doesn't shrink it again a moment later
+                            let upload = upload.clone();
+                            states.insert(
+                                mac,
+                                State::Pending {
+                                    upload,
+                                    sent: Instant::now(),
+                                    sends: 0,
+                                },
                             );
                             Some((None, 0))
                         } else if *sends > RESENDS {
@@ -1768,6 +1785,14 @@ impl Engine {
                 let master = master_clock(wireless);
                 let devices = wireless.devices();
                 let mut drifts = Vec::new();
+                let typical_drift = master.and_then(|master| {
+                    let mut all: Vec<i64> = devices
+                        .iter()
+                        .filter_map(|d| clock_drift_ms(d, master))
+                        .collect();
+                    all.sort_unstable();
+                    (all.len() >= 3).then(|| all[all.len() / 2])
+                });
                 for ctl in &controllers {
                     let Target::Wireless { mac } = &ctl.target else {
                         continue;
@@ -1777,6 +1802,9 @@ impl Engine {
                     });
                     if let Some(ms) = drift {
                         drifts.push(format!("{} {ms:+} ms", ctl.id));
+                        // all off by the same is the dongle's reading being stale (as after
+                        // a reset), not the devices: only one off from the rest counts
+                        let ms = ms - typical_drift.unwrap_or(0);
                         if ms.abs() <= DRIFT_LIMIT_MS {
                             if drift_strikes.remove(mac).is_some_and(|s| s >= 2) {
                                 info!("{}: its clock is back in step with the dongle", ctl.id);
@@ -1832,6 +1860,10 @@ impl Engine {
                     }
                     if wireless.rgb_upload_applied(mac, upload.effect_index()) {
                         *strikes = 0;
+                        continue;
+                    }
+                    // not heard from lately is no sign it lost its lighting
+                    if !wireless.heard_recently(mac) {
                         continue;
                     }
                     *strikes += 1;
