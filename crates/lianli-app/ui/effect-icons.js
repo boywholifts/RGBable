@@ -164,6 +164,27 @@ const EFFECT_ICONS = {
   },
 };
 
+/// The icon an effect shows: Lian Li's own versions share their RGBable twin's.
+function iconIdOf(effect) {
+  if (!effect) return null;
+  const id = effect.kind === "lianli" ? MERGED_MODES[effect.mode] : effect.kind;
+  return id === "drizzle_over" ? "drizzle" : id;
+}
+
+/// The icons of several devices' effects, each once, for a group running more than one.
+function iconIdsOf(effects) {
+  return [...new Set(effects.map(iconIdOf).filter(Boolean))];
+}
+
+/// Up to four effect icons in a 2 × 2 grid, playing together while hovered.
+function iconMosaic(ids, hoverTarget) {
+  const shown = ids.slice(0, ids.length > 4 ? 3 : 4);
+  const cells = shown.map((id) => effectIcon(id, hoverTarget) || el("span", { class: "fx-icon blank" }));
+  if (ids.length > 4) cells.push(el("span", { class: "fx-more" }, `+${ids.length - 3}`));
+  while (cells.length < 4) cells.push(el("span", { class: "fx-icon blank" }));
+  return el("span", { class: "fx-mosaic", "aria-hidden": "true" }, cells);
+}
+
 /// The icon for an effect, or null when it doesn't have one yet. It plays while `hoverTarget`
 /// (the tile it sits in) is hovered and goes back to its still moment after.
 function effectIcon(id, hoverTarget) {

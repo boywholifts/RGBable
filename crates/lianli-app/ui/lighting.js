@@ -350,9 +350,20 @@ function groupLook(members, g) {
   const key = (l) => JSON.stringify([l.effect || null, l.outer_effect || null, l.effect ? null : l.color]);
   const same = members.length && members.every((l) => key(l) === key(members[0]));
   if (!members.length) return { color: g.color, effect: g.effect, label: g.effect ? kindLabelOf(g.effect) : "Color" };
-  if (!same) return { color: g.color, effect: { kind: "rainbow", colors: [], speed: 2 }, label: "Mixed" };
+  if (!same) return { color: g.color, ...mixedLook(members) };
   const l = members[0];
   return { color: l.color, effect: l.effect || l.outer_effect, label: effectSummary(l) };
+}
+
+/// How lights running different lighting show: one effect with different colors keeps that
+/// effect's icon, different effects show theirs together.
+function mixedLook(lights) {
+  const effects = lights.map((l) => l.effect || l.outer_effect).filter(Boolean);
+  const mixed = iconIdsOf(effects);
+  const kinds = new Set(effects.map((e) => kindLabelOf(e)));
+  const label = kinds.size === 1 && effects.length === lights.length ? `${[...kinds][0]} · mixed colors` : "Mixed";
+  const effect = kinds.size === 1 ? effects[0] : { kind: "rainbow", colors: [], speed: 2, mixed };
+  return { effect, label };
 }
 
 function commonEffect(lights) {
@@ -380,7 +391,7 @@ function renderEverything(o) {
   const card = $("#everything");
   const box = swatch(shared ? shared.color : [128, 0, 255], (rgb) =>
     call("set_all", { effect: { kind: "static", colors: [rgb], speed: 3, brightness: 100, reverse: false }, includeOpenrgb: true }, "All devices updated").then(rerender),
-    shared ? shared.effect || shared.outer_effect : { kind: "rainbow", colors: [], speed: 2 });
+    shared ? shared.effect || shared.outer_effect : mixedLook(o.lights.filter((l) => l.sync)).effect);
   box.classList.add("big");
   box.addEventListener("click", (e) => e.stopPropagation());
   card.replaceChildren(

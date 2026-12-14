@@ -118,6 +118,13 @@ p { margin: 6px 0; }
   box-shadow: 0 0 18px -4px var(--glow, transparent);
 }
 .swatch.big { width: 56px; height: 56px; border-radius: 16px; }
+.swatch.has-icon { background: #120f1a; }
+.swatch.has-icon input { opacity: 0; }
+.swatch .fx-icon, .swatch .fx-mosaic { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; pointer-events: none; }
+.fx-mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1px; background: #0b0a10; }
+.fx-mosaic .fx-icon { position: static; width: 100%; height: 100%; }
+.fx-icon.blank { background: #120f1a; }
+.fx-more { display: grid; place-items: center; background: #1b1726; color: var(--text); font-size: 11px; }
 .swatch input { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); border: 0; padding: 0; cursor: pointer; }
 
 /* sync bar */

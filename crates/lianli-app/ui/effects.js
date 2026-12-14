@@ -99,8 +99,16 @@ function swatch(color, onPick, effect) {
     label.style.setProperty("--glow", colors[0]);
     label.style.setProperty("--fx-time", `${[6, 4.2, 3, 2.1, 1.5][(effect.speed || 3) - 1]}s`);
   }
+  // a group running several effects shows their icons together, one effect its own icon
+  const ids = effect?.mixed ?? (effect ? [iconIdOf(effect)] : []);
+  const art = ids.length > 1 ? iconMosaic(ids, label) : ids.length ? effectIcon(ids[0], label) : null;
+  if (art) {
+    label.classList.add("has-icon");
+    label.append(art);
+  }
   input.addEventListener("input", () => {
-    label.classList.remove("fx", "pulse", "flow");
+    label.classList.remove("fx", "pulse", "flow", "has-icon");
+    art?.remove();
     label.style.setProperty("--glow", input.value);
   });
   input.addEventListener("change", () => onPick(hexToRgb(input.value)));
