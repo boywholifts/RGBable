@@ -134,6 +134,35 @@ impl Frames {
         }
     }
 
+    /// Each LED eases toward its next color over about `fade_ms` instead of switching at
+    /// once. Lian Li's Hourglass turns LEDs fully on or off a frame at a time, which reads
+    /// as sections cutting out. Run round the loop twice so the start eases from the end.
+    fn eased(&self, fade_ms: f32) -> Frames {
+        let frame_ms = self.timing.interval_hundredths as f32 / 160.0;
+        let follow = 1.0 - (-frame_ms / fade_ms.max(1.0)).exp();
+        let mut now: Vec<[f32; 3]> = self
+            .frames
+            .last()
+            .map_or_else(Vec::new, |f| f.iter().map(|c| c.map(f32::from)).collect());
+        let mut out = Vec::with_capacity(self.frames.len());
+        for pass in 0..2 {
+            for frame in &self.frames {
+                for (eased, target) in now.iter_mut().zip(frame) {
+                    for (e, &t) in eased.iter_mut().zip(target) {
+                        *e += (f32::from(t) - *e) * follow;
+                    }
+                }
+                if pass == 1 {
+                    out.push(now.iter().map(|c| c.map(|v| v.round() as u8)).collect());
+                }
+            }
+        }
+        Frames {
+            frames: out,
+            timing: self.timing,
+        }
+    }
+
     /// Each channel rounded to `levels` steps of brightness.
     fn quantized(&self, levels: u32) -> Frames {
         let step = 255 / (levels - 1);
@@ -1154,6 +1183,9 @@ fn strimer_drizzle(lighting: &Lighting, profile: RgbRenderProfile) -> Option<Fra
 
 /// Strimer uploads near the 3 KB limit often go unconfirmed and get cut down, so drizzles
 /// aim lower.
+/// How long an Hourglass LED takes to fade on or off.
+const HOURGLASS_FADE_MS: f32 = 70.0;
+
 const STRIMER_DRIZZLE_BUDGET: usize = 2048;
 
 /// Twinkle on a wireless device, timed like RGBable's Twinkle on every other device (Lian
@@ -1275,13 +1307,31 @@ pub fn wireless_frames(
             .map(|f| (f, p))
     }) {
         lock_to_fans(&mut native, twins.as_ref().unwrap_or(lighting), p);
+        let eased = lighting
+            .primary()
+            .is_some_and(|e| e.mode == Some(lianli_shared::rgb::RgbMode::Hourglass));
+        if eased {
+            native = native.eased(HOURGLASS_FADE_MS);
+        }
+        // a fade keeps reading as a fade in a few steps, but a color gradient would band
+        let levels: &[u32] = if eased { &[32, 16, 8, 4] } else { &[32, 16] };
+        // fades fill an upload right up, and Strimers get unreliable near the full budget
+        let budget = if eased && p.family == RgbRenderFamily::Strimer {
+            budget.min(STRIMER_DRIZZLE_BUDGET)
+        } else {
+            budget
+        };
         let mut step = 1;
         loop {
-            let candidate = Frames {
-                frames: native.frames.clone(),
-                timing: native.timing,
+            let full = native.clone_frames().decimated(step);
+            // round fades (as eased frames have) before dropping frames, as for the rest
+            let mut candidate = full.clone_frames();
+            for &n in levels {
+                if candidate.compressed_len()? <= budget {
+                    break;
+                }
+                candidate = full.quantized(n);
             }
-            .decimated(step);
             if candidate.compressed_len()? <= budget || candidate.frames.len() <= 2 {
                 return Ok(candidate);
             }
@@ -2106,6 +2156,57 @@ mod tests {
         // it used to drop to 25 frames (160 ms each) to fit
         assert!(f.frames.len() >= 100, "{}", f.frames.len());
         assert!(f.compressed_len().unwrap() <= STRIMER_DRIZZLE_BUDGET);
+    }
+
+    #[test]
+    fn hourglass_fades_its_leds_on_the_fans() {
+        let hourglass = Effect {
+            kind: EffectKind::Lianli,
+            mode: Some(lianli_shared::rgb::RgbMode::Hourglass),
+            colors: vec![[255, 0, 255], [0, 255, 255]],
+            ..Effect::default()
+        };
+        let base = vec![[0u8; 3]; 156];
+        let lighting = Lighting::whole(hourglass);
+        let raw = lianli_frames(&lighting, &base, sl_v4(3)).unwrap();
+        let sent = wireless_frames(
+            &lighting,
+            &base,
+            &[52, 52, 52],
+            Some(sl_v4(3)),
+            2900,
+            2000,
+            20,
+        )
+        .unwrap();
+        // fading costs room: it keeps the frame rate Lian Li's own got (half the raw frames)
+        assert!(
+            sent.frames.len() * 2 >= raw.frames.len(),
+            "{}",
+            sent.frames.len()
+        );
+        assert!(sent.compressed_len().unwrap() <= 2900);
+        // somewhere an LED sits part way between off and on while it fades
+        let partial = sent.frames.iter().flatten().any(|c| {
+            let top = *c.iter().max().unwrap();
+            top > 40 && top < 200
+        });
+        assert!(partial);
+        let strimer = RgbRenderProfile {
+            family: RgbRenderFamily::Strimer,
+            fan_count: 0,
+            led_count: 174,
+            right_attach: false,
+        };
+        let base = vec![[0u8; 3]; 174];
+        let sent =
+            wireless_frames(&lighting, &base, &[174], Some(strimer), 2900, 2000, 20).unwrap();
+        eprintln!(
+            "strimer {} frames {} bytes",
+            sent.frames.len(),
+            sent.compressed_len().unwrap()
+        );
+        assert!(sent.compressed_len().unwrap() <= STRIMER_DRIZZLE_BUDGET);
     }
 
     #[test]
