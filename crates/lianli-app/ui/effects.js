@@ -20,7 +20,7 @@ const KINDS = [
   { id: "aurora", label: "Aurora", colors: 4, reverse: true, defaults: ["#00ffa0", "#8000ff", "#00a0ff"] },
   { id: "police", label: "Police", colors: 2, defaults: ["#ff0000", "#0040ff"] },
   { id: "drizzle", label: "Drizzle", colors: 6, reverse: true, trail: { min: 0, default: 0 }, hint: "Lian Li's Drizzling. Strimers play their built-in version, unless the trail is changed.", defaults: ["#00e5ff", "#8000ff", "#ff2040"] },
-  { id: "drizzle_over", label: "Drizzle on color", colors: 6, reverse: true, trail: { min: 1, default: 8 }, hint: "Drizzle running over a lit background. The first color is the background, the rest are the drops.", defaults: ["#ffffff", "#00e5ff", "#8000ff", "#ff2040"] },
+  { id: "drizzle_over", label: "Drizzle on color", colors: 6, reverse: true, trail: { min: 1, default: 8 }, hint: "Drizzle running over a lit background.", defaults: ["#ffffff", "#00e5ff", "#8000ff", "#ff2040"] },
   { id: "key_wave", label: "Key wave", colors: 4, reverse: true, hint: "Sweeps across the keyboard's columns. Other devices show it along their LEDs.", defaults: ["#ff0080", "#8000ff", "#00c8ff"] },
   { id: "key_ripple", label: "Key ripple", colors: 4, hint: "Rings spreading out from the middle of the keyboard.", defaults: ["#00c8ff", "#ff0080"] },
   { id: "key_rain", label: "Digital rain", colors: 3, hint: "Drops falling down the keyboard's columns.", defaults: ["#00ff60"] },
@@ -31,7 +31,7 @@ const CATEGORIES = [
   { id: "basic", label: "Solid", kinds: ["static", "breathing", "heartbeat", "strobe", "color_cycle"] },
   { id: "rainbow", label: "Rainbow", kinds: ["rainbow", "rainbow_wave"] },
   { id: "motion", label: "Moving", kinds: ["wave", "meteor", "scanner", "runway", "fill", "ripple", "police"] },
-  { id: "ambient", label: "Ambient", kinds: ["twinkle", "starry_night", "fire", "aurora", "drizzle", "drizzle_over"] },
+  { id: "ambient", label: "Ambient", kinds: ["twinkle", "starry_night", "fire", "aurora", "drizzle"] },
   { id: "keyboard", label: "Keyboard", kinds: ["key_wave", "key_ripple", "key_rain", "key_highlight"] },
   { id: "mine", label: "Custom" },
 ];

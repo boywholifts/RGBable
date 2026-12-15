@@ -785,3 +785,5 @@ button, select, input, textarea { font-family: inherit; }
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .btn, select, .seg button { min-height: 38px; }
 }
+.setting .bg-color { width: 34px; height: 24px; padding: 0; border: 1px solid var(--line, #333); border-radius: 6px; background: none; cursor: pointer; margin-left: 8px; }
+.setting .bg-color[hidden] { display: none; }

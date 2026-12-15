@@ -449,7 +449,7 @@ $("#group-new").addEventListener("click", () =>
 
 // ---------------------------------------------------------------- effect panel
 
-const drawer = { open: false, target: null, category: "basic", kind: "static", mode: null, custom: null, side: "both", laneMode: false, picked: [], colors: ["#8000ff"], speed: 3, brightness: 100, reverse: false, direction: null, trail: null };
+const drawer = { open: false, target: null, category: "basic", kind: "static", mode: null, custom: null, side: "both", laneMode: false, picked: [], colors: ["#8000ff"], speed: 3, brightness: 100, reverse: false, direction: null, trail: null, background: null };
 const drawerPreview = previewPlayer($("#d-preview"), 24);
 
 function targetLights() {
@@ -479,7 +479,9 @@ function categoryOf(effect) {
   if (!effect) return "basic";
   if (effect.kind === "lianli") return lianliGroup(effect.mode);
   if (isCustom(effect)) return "mine";
-  return (CATEGORIES.find((c) => c.kinds && c.kinds.includes(effect.kind)) || CATEGORIES[0]).id;
+  // Drizzle on color is Drizzle with its background switched on
+  const kind = effect.kind === "drizzle_over" ? "drizzle" : effect.kind;
+  return (CATEGORIES.find((c) => c.kinds && c.kinds.includes(kind)) || CATEGORIES[0]).id;
 }
 
 function loadIntoDrawer(effect, color) {
@@ -496,6 +498,10 @@ function loadIntoDrawer(effect, color) {
   drawer.trail = effect && effect.trail ? effect.trail : null;
   drawer.direction = effect && effect.direction ? effect.direction : null;
   drawer.category = categoryOf(effect);
+  // Drizzle on color keeps its background as its first color
+  drawer.background = null;
+  if (drawer.kind === "drizzle_over" && drawer.colors.length > 1) drawer.background = drawer.colors.shift();
+  else if (drawer.kind === "drizzle_over") drawer.background = "#ffffff";
   // a plain color is saved with its brightness mixed in (white at 20% is stored as dark
   // grey): split it back into the color and the brightness it was set at
   if (drawer.kind === "static" && !drawer.custom && drawer.colors.length === 1 && drawer.brightness === 100) {
@@ -563,7 +569,8 @@ function drawerControls() {
     return { colors: m.per_fan_colors ? 4 : m.max_colors, speed: m.speed, directions: m.directions, reverse: false, hint: m.per_fan_colors ? "Each fan takes the next color." : "" };
   }
   const info = kindInfo(drawer.kind);
-  return { colors: info.colors, speed: drawer.kind !== "static", directions: [], reverse: !!info.reverse, trail: info.trail || null, hint: info.hint || "" };
+  // the background takes one of Drizzle on color's six colors
+  return { colors: drawer.kind === "drizzle_over" ? info.colors - 1 : info.colors, speed: drawer.kind !== "static", directions: [], reverse: !!info.reverse, trail: info.trail || null, hint: info.hint || "" };
 }
 
 function drawerEffect() {
@@ -573,7 +580,7 @@ function drawerEffect() {
   const c = drawerControls();
   const effect = {
     kind: drawer.kind,
-    colors: c.colors === 0 ? [] : drawer.colors.map(hexToRgb),
+    colors: c.colors === 0 ? [] : (drawer.kind === "drizzle_over" ? [drawer.background || "#ffffff", ...drawer.colors] : drawer.colors).map(hexToRgb),
     speed: drawer.speed,
     brightness: drawer.brightness,
     reverse: drawer.reverse,
@@ -646,8 +653,10 @@ function renderTiles() {
   } else {
     const cat = CATEGORIES.find((c) => c.id === category);
     items = cat.kinds.map((id) =>
-      tile(kindInfo(id).label, drawer.kind === id, () => {
+      tile(kindInfo(id).label, drawer.kind === id || (id === "drizzle" && drawer.kind === "drizzle_over"), () => {
+        if (id === "drizzle" && drawer.kind === "drizzle_over") return;
         if (drawer.kind !== id) drawer.trail = null;
+        drawer.background = null;
         drawer.kind = id;
         drawer.mode = null;
         drawer.custom = null;
@@ -927,6 +936,25 @@ function renderDrawer() {
     dir.value = c.directions.includes(drawer.direction) ? drawer.direction : c.directions[0];
     dir.addEventListener("change", () => { drawer.direction = dir.value; schedulePreview(); });
     settings.append(el("label", { class: "setting" }, [el("span", { class: "fx-label" }, "Direction"), dir]));
+  }
+  if (drawer.kind === "drizzle" || drawer.kind === "drizzle_over") {
+    // Drizzle on color is Drizzle with a lit background behind the drops
+    const on = drawer.kind === "drizzle_over";
+    const box = el("input", { type: "checkbox" });
+    box.checked = on;
+    box.addEventListener("change", () => {
+      drawer.kind = box.checked ? "drizzle_over" : "drizzle";
+      drawer.background = box.checked ? drawer.background || "#ffffff" : null;
+      drawer.trail = null;
+      renderDrawer();
+    });
+    const pick = el("input", { type: "color", class: "bg-color", value: drawer.background || "#ffffff", title: "Background color" });
+    pick.hidden = !on;
+    pick.addEventListener("input", () => {
+      drawer.background = pick.value;
+      schedulePreview();
+    });
+    settings.append(el("label", { class: "setting check" }, [el("span", { class: "fx-label" }, "Background"), box, "Light the lanes behind the drops", pick]));
   }
   if (c.trail) {
     const value = drawer.trail || c.trail.default;
