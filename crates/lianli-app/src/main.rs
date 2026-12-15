@@ -246,7 +246,8 @@ async fn set_all(
             effect,
             include_openrgb,
             quiet.unwrap_or(false),
-        )
+        )?;
+        lights::flow_if_needed(&engine, &openrgb)
     })
     .await
     .map_err(err)?
@@ -264,7 +265,9 @@ fn set_effect(
     if effect.lane.is_none() && !quiet.unwrap_or(false) {
         lights::go_dark(&state.engine, &state.openrgb, std::slice::from_ref(&id));
     }
-    lights::set_effect(&state.engine, &state.openrgb, &id, effect).map_err(chain)
+    lights::set_effect(&state.engine, &state.openrgb, &id, effect)
+        .and_then(|()| lights::flow_if_needed(&state.engine, &state.openrgb))
+        .map_err(chain)
 }
 
 #[tauri::command(async)]
@@ -310,6 +313,7 @@ fn set_group_effect(
         effect,
         quiet.unwrap_or(false),
     )
+    .and_then(|()| lights::flow_if_needed(&state.engine, &state.openrgb))
     .map_err(chain)
 }
 

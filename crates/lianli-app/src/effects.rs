@@ -322,11 +322,23 @@ impl Effect {
                 | EffectKind::Aurora
                 | EffectKind::Police
         );
-        // Runway's blocks only read as a runway on each device: stretched over a chain
-        // they turn into a slow smear, so it plays on its own there (across a device's
-        // own fans is fine)
-        let runway = self.generic().kind == EffectKind::Runway;
-        self.span.filter(|s| moves && !(runway && s.len < 1000))
+        self.span
+            .filter(|s| moves && !(self.solo_only() && s.len < 1000))
+    }
+
+    /// Lian Li's Render only works on each device on its own: through a chain it falls
+    /// apart, so it stays out of one (across a device's own fans is fine).
+    pub fn solo_only(&self) -> bool {
+        self.kind == EffectKind::Lianli && self.mode == Some(RgbMode::Render)
+    }
+
+    /// Fill, Scanner and Wave fall apart when each device plays them at its own time (each
+    /// fan just fills or sweeps by itself), so they always flow through the devices.
+    pub fn flow_only(&self) -> bool {
+        matches!(
+            self.kind,
+            EffectKind::Fill | EffectKind::Scanner | EffectKind::Wave
+        )
     }
 
     pub fn is_animated(&self) -> bool {
@@ -390,7 +402,7 @@ impl Effect {
     /// one strip (breathing, a plain color) play in their own slot instead.
     pub fn taking_turns(&self) -> Option<Span> {
         self.turn
-            .filter(|_| self.travel_span().is_none() && self.generic().kind != EffectKind::Runway)
+            .filter(|_| self.travel_span().is_none() && !self.solo_only())
     }
 
     /// Its share of a chain (flowing through it or taking its turn), if it's in one.
@@ -426,7 +438,10 @@ impl Effect {
             return (CHAIN_MS * factor / stretch(share)).round() as u32;
         }
         if self.kind == EffectKind::Lianli {
-            return self.generic().period_ms();
+            // a device without Lian Li's own version plays RGBable's stand-in, timed to the
+            // fans' loop so the two stay together
+            return crate::render::fan_loop_ms(self)
+                .map_or_else(|| self.generic().period_ms(), |ms| ms.round() as u32);
         }
         if self.kind == EffectKind::Custom {
             return self
@@ -1029,6 +1044,23 @@ mod tests {
         );
         // the rest of the chain keeps its shared loop
         assert_eq!(in_chain(EffectKind::Meteor).period_ms(), 7937);
+    }
+
+    #[test]
+    fn render_stays_out_of_a_chain_and_keeps_the_fans_loop() {
+        let render = Effect {
+            kind: EffectKind::Lianli,
+            mode: Some(RgbMode::Render),
+            span: Some(Span { start: 0, len: 250 }),
+            turn: Some(Span { start: 0, len: 250 }),
+            ..effect(EffectKind::Lianli, &[[255, 0, 0], [0, 0, 255]])
+        };
+        assert!(render.travel_span().is_none());
+        assert!(render.taking_turns().is_none());
+        assert!(render.chain_share().is_none());
+        // a Strimer plays the Fill stand-in over exactly the fans' Render loop
+        let fans = crate::render::fan_loop_ms(&render).unwrap();
+        assert_eq!(f64::from(render.period_ms()), fans.round());
     }
 
     fn effect(kind: EffectKind, colors: &[[u8; 3]]) -> Effect {

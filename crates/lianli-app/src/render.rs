@@ -637,7 +637,7 @@ fn opposite(direction: RgbDirection) -> RgbDirection {
 pub static LOCK_LOOPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// How long one loop of `effect` takes on Lian Li's fans (SL wireless), in ms.
-fn fan_loop_ms(effect: &Effect) -> Option<f64> {
+pub(crate) fn fan_loop_ms(effect: &Effect) -> Option<f64> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static LOOPS: OnceLock<Mutex<HashMap<String, Option<f64>>>> = OnceLock::new();
@@ -653,7 +653,13 @@ fn fan_loop_ms(effect: &Effect) -> Option<f64> {
         right_attach: false,
     };
     let mut lighting = Lighting::default();
-    lighting.apply(effect.clone(), true, 0);
+    // the loop of the effect itself, wherever the device sits in a sequence
+    let plain = Effect {
+        span: None,
+        turn: None,
+        ..effect.clone()
+    };
+    lighting.apply(plain, true, 0);
     let found = lianli_frames(&lighting, &[[0, 0, 0]; 156], profile)
         .filter(|f| f.frames.len() > 1)
         .map(|f| f.frames.len() as f64 * f64::from(f.timing.interval_hundredths) / 160.0);

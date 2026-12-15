@@ -854,6 +854,58 @@ pub fn set_hidden(engine: &Engine, id: &str, hidden: bool) {
     engine.update_config(|c| c.devices.entry(id.to_string()).or_default().hidden = hidden);
 }
 
+/// Fill, Scanner and Wave only work flowing through the devices, so once one is showing
+/// on a device that isn't in a chain, every moving device joins one, in the saved order,
+/// as the timing page's Flow through would set it. Lian Li's Render stays out of it.
+pub fn flow_if_needed(engine: &Engine, openrgb: &OpenRgb) -> Result<()> {
+    let effects = |l: &LightView| {
+        [l.effect.clone(), l.outer_effect.clone()]
+            .into_iter()
+            .flatten()
+    };
+    let chained = |s: &Option<crate::effects::Span>| s.is_some_and(|s| s.len < 1000);
+    let all = lights(engine, openrgb);
+    let visible: Vec<&LightView> = all.iter().filter(|l| !l.hidden && !l.off).collect();
+    let needs = visible
+        .iter()
+        .any(|l| effects(l).any(|e| e.flow_only()) && !chained(&l.span) && !chained(&l.turn));
+    if !needs {
+        return Ok(());
+    }
+    let order = engine.config().sequence_order.clone();
+    let place = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+    let mut moving: Vec<&LightView> = visible
+        .iter()
+        .copied()
+        .filter(|l| effects(l).any(|e| e.is_animated()) && !effects(l).any(|e| e.solo_only()))
+        .collect();
+    moving.sort_by_key(|l| place(&l.id));
+    let count = moving.len().max(1) as u32;
+    let entries: Vec<SequenceEntry> = all
+        .iter()
+        .map(|l| {
+            let part = moving.iter().position(|m| m.id == l.id).map(|n| {
+                let n = n as u32;
+                let start = (n * 1000 + count / 2) / count;
+                let end = ((n + 1) * 1000 + count / 2) / count;
+                crate::effects::Span {
+                    start: start as u16,
+                    len: (end - start) as u16,
+                }
+            });
+            SequenceEntry {
+                id: l.id.clone(),
+                delay_ms: l.delay_ms,
+                span: part.or(l.span.filter(|s| s.len >= 1000)),
+                turn: part,
+            }
+        })
+        .collect();
+    info!("Fill, Scanner or Wave is showing, so {count} moving devices now flow through");
+    let speed = engine.config().chain_speed.unwrap_or(3);
+    set_sequence(engine, openrgb, &entries, Some(speed))
+}
+
 /// Saves a whole sequence at once and resends only the devices that changed.
 pub fn set_sequence(
     engine: &Engine,

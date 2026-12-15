@@ -11,12 +11,13 @@
 const seq = { group: "all", items: [], dirty: false, step: 300, auto: false, mode: "delays", speed: 3, key: "" };
 
 const isAnimated = (l) => [l.effect, l.outer_effect].some((e) => e && e.kind !== "static");
-// Fill, Scanner and Wave fall apart when each device plays them at its own time: they play
-// together or flow through. Runway only reads as a runway on each device, so it stays out
-// of a chain.
+// Fill, Scanner and Wave fall apart when each device plays them at its own time, so they
+// always flow through (the app puts the devices in a chain when one is picked). Lian Li's
+// Render only works on each device on its own, so it stays out of a chain.
 const kindsOf = (l) => [l.effect, l.outer_effect].filter(Boolean).map((e) => e.kind);
 const noStartTime = (l) => kindsOf(l).some((k) => ["fill", "scanner", "wave"].includes(k));
-const noChain = (l) => kindsOf(l).includes("runway");
+const noChain = (l) => [l.effect, l.outer_effect].some((e) => e && e.kind === "lianli" && e.mode === "Render");
+const flowOnly = () => seq.items.some((i) => i.fills && i.animated);
 const multiZone = (l) => /fans$/.test(l.kind) || l.kind === "Strimer" || (l.zones && l.zones.length > 1);
 const partial = (span) => span && span.len < 1000;
 
@@ -64,7 +65,7 @@ function renderSequence(o, force) {
   if (!force && (seq.dirty || key === seq.key || document.querySelector(".seq-row.dragging, .seq-marker.dragging"))) return;
   seq.key = key;
   seq.items = seqLights(o);
-  seq.mode = seq.items.some((i) => i.flow || i.turns) ? "flow" : "delays";
+  seq.mode = seq.items.some((i) => i.flow || i.turns) || flowOnly() ? "flow" : "delays";
   // in a chain, a moving device without a place in it was left out; otherwise all join
   if (seq.mode === "delays") for (const i of seq.items) i.chained = true;
   seq.speed = o.chain_speed || chainSpeed();
@@ -146,7 +147,12 @@ function drawSequence() {
   const range = Math.max(3000, ...seq.items.map((i) => i.delay + 1000));
   const parts = slots();
   $("#page-sequence").dataset.mode = seq.mode;
-  document.querySelectorAll("#seq-mode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === seq.mode));
+  document.querySelectorAll("#seq-mode button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.mode === seq.mode);
+    const locked = b.dataset.mode === "delays" && flowOnly();
+    b.disabled = locked;
+    b.title = locked ? "Fill, Scanner and Wave only flow through the devices" : "";
+  });
   $("#seq-mode-hint").textContent = {
     delays: "Each device loops on its own, starting this long after the top one. All at 0 is every device together; drag a dot or type a delay to start one later. Delays longer than an effect's loop wrap around.",
     flow: "The devices form one chain in this order: a meteor or wave runs through each fan of the first device, then on into the next. Effects that can't travel (breathing, a plain color) take their turn instead. The whole chain runs at one speed so it stays in step. Use a device's chain button to leave it out: it then plays its own effect.",
@@ -200,7 +206,7 @@ function drawSequence() {
     if (item.solo) {
       chain.classList.remove("on");
       chain.replaceChildren(icon("unchain"));
-      chain.title = "Runway plays on each device on its own: in a chain it only smears";
+      chain.title = "Render plays on each device on its own: through a chain it falls apart";
     }
     chain.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -311,7 +317,7 @@ $("#seq-group").addEventListener("change", (e) => {
 });
 $("#seq-mode").addEventListener("click", (e) => {
   const mode = e.target.dataset.mode;
-  if (!mode || mode === seq.mode) return;
+  if (!mode || mode === seq.mode || (mode === "delays" && flowOnly())) return;
   seq.mode = mode;
   if (mode === "flow") for (const item of seq.items) item.chained = true;
   changed();
