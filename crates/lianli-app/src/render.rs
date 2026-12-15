@@ -2201,11 +2201,6 @@ mod tests {
         let base = vec![[0u8; 3]; 174];
         let sent =
             wireless_frames(&lighting, &base, &[174], Some(strimer), 2900, 2000, 20).unwrap();
-        eprintln!(
-            "strimer {} frames {} bytes",
-            sent.frames.len(),
-            sent.compressed_len().unwrap()
-        );
         assert!(sent.compressed_len().unwrap() <= STRIMER_DRIZZLE_BUDGET);
     }
 
