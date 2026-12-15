@@ -676,7 +676,7 @@ function renderTiles() {
         const matched = groupColors();
         if (matched) drawer.colors = matched;
         renderDrawer();
-      }, lianliUnavailable(m), "Lian Li")
+      }, lianliUnavailable(m), "Lian Li", `lianli:${m.mode}`)
     ));
   }
   tiles.replaceChildren(...items);

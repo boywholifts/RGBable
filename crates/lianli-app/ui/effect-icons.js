@@ -371,10 +371,364 @@ const EFFECT_ICONS = {
   },
 };
 
-/// The icon an effect shows: Lian Li's own versions share their RGBable twin's.
+function iconLine(g, x0, y0, x1, y1, c) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  for (let i = 0; i <= n; i++) iconPx(g, Math.round(x0 + ((x1 - x0) * i) / n), Math.round(y0 + ((y1 - y0) * i) / n), c);
+}
+
+const iconHue = (h, l = 60, a = 1) => `hsla(${((h % 360) + 360) % 360},88%,${l}%,${a})`;
+
+/// A row of keycaps for the keyboard effects: `lit(col, row)` gives each key's color or null.
+function iconKeys(g, lit) {
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 5; col++) {
+      const x = 1 + col * 3, y = 3 + row * 3;
+      const c = lit(col, row) || "#2c2840";
+      iconPx(g, x, y, c);
+      iconPx(g, x + 1, y, c);
+      iconPx(g, x, y + 1, "#1a1726");
+      iconPx(g, x + 1, y + 1, "#1a1726");
+    }
+  }
+}
+
+// Lian Li's own effects, keyed "lianli:<Mode>"
+Object.assign(EFFECT_ICONS, {
+  "lianli:RainbowMorph": {
+    still: 0.6,
+    draw(g, t) {
+      // a lava lamp whose blobs drift through the rainbow
+      for (let y = 2; y <= 13; y++) {
+        const w = y < 4 || y > 11 ? 2 : 3;
+        for (let x = 8 - w; x < 8 + w; x++) iconPx(g, x, y, iconHue(t * 60 + y * 12, 22));
+      }
+      for (let k = 0; k < 3; k++) {
+        const by = 11 - ((t * 1.4 + k * 2.6) % 8);
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]]) iconPx(g, 7 + (k % 2) + dx, Math.round(by) + dy, iconHue(t * 60 + k * 90, 60));
+      }
+      iconSprite(g, ["..aaaa..", ".aaaaaa."], { a: "#4a4068" }, 4, 0);
+      iconSprite(g, [".aaaaaa.", "aaaaaaaa"], { a: "#4a4068" }, 4, 14);
+    },
+  },
+  "lianli:Render": {
+    still: 0.55,
+    draw(g, t) {
+      // a paint roller covering a wall stripe by stripe
+      const p = (t * 0.5) % 1;
+      const x = Math.round(1 + p * 13);
+      for (let y = 2; y < 12; y++) for (let c = 1; c < x; c++) iconPx(g, c, y, iconHue(280 - c * 6, 55));
+      for (let y = 2; y < 12; y++) iconPx(g, x, y, "#e8e0ff");
+      iconPx(g, x + 1, 2, "#b4aade");
+      iconPx(g, x + 1, 11, "#b4aade");
+      iconLine(g, x + 1, 7, x + 2, 7, "#8a80b0");
+      iconLine(g, x + 2, 7, x + 2, 15, "#8a80b0");
+    },
+  },
+  "lianli:Stack": {
+    still: 0.55,
+    draw(g, t) {
+      // bricks dropping onto a growing pile
+      const n = Math.floor(t * 1.6) % 6;
+      const fall = (t * 1.6) % 1;
+      const hues = [280, 200, 330, 160, 40, 250];
+      for (let k = 0; k < n; k++) {
+        const y = 13 - k * 2;
+        for (let x = 4; x < 12; x++) iconPx(g, x, y, iconHue(hues[k], x === 4 || x === 11 ? 45 : 58)), iconPx(g, x, y + 1, iconHue(hues[k], 40));
+      }
+      const top = 13 - n * 2;
+      const y = Math.round(fall * top);
+      if (n < 6) for (let x = 4; x < 12; x++) iconPx(g, x, y, iconHue(hues[n], 62)), iconPx(g, x, y + 1, iconHue(hues[n], 42));
+      iconLine(g, 2, 15, 13, 15, "#4a4068");
+    },
+  },
+  "lianli:ElectricCurrent": {
+    still: 0.3,
+    draw(g, t) {
+      // an arc jumping between two posts, never the same path twice
+      const seed = Math.floor(t * 9);
+      let y = 7;
+      for (let x = 3; x <= 12; x++) {
+        const next = 4 + (((seed * 7 + x * 13) % 7) | 0);
+        iconLine(g, x, y, x, next, x % 3 ? "#7fe8ff" : "#ffffff");
+        y = next;
+      }
+      for (let k = 0; k < 4; k++) iconPx(g, 2 + ((seed + k * 5) % 12), 2 + ((seed * 3 + k * 7) % 3), "rgba(127,232,255,.5)");
+      for (const x of [1, 13]) {
+        for (let yy = 5; yy <= 15; yy++) iconPx(g, x, yy, "#6a6088"), iconPx(g, x + 1, yy, "#4a4068");
+        iconPx(g, x, 4, "#ffe27a"), iconPx(g, x + 1, 4, "#ffe27a");
+      }
+    },
+  },
+  "lianli:Endless": {
+    still: 0.2,
+    draw(g, t) {
+      // a light running round an infinity loop
+      const pts = [];
+      for (let k = 0; k < 96; k++) {
+        const a = (k / 96) * Math.PI * 2;
+        pts.push([Math.round(7.5 + 6.5 * Math.cos(a)), Math.round(8 + 4 * Math.sin(2 * a))]);
+      }
+      pts.forEach(([x, y]) => iconPx(g, x, y, "#3a3458"));
+      const head = Math.floor(t * 60) % 96;
+      for (let k = 30; k >= 0; k--) {
+        const [x, y] = pts[(head - k + 96) % 96];
+        iconPx(g, x, y, k === 0 ? "#ffffff" : iconHue(170 + k * 5, 66 - k, 1 - k / 32));
+      }
+    },
+  },
+  "lianli:River": {
+    still: 0.4,
+    draw(g, t) {
+      // colored currents winding down between banks
+      for (let y = 0; y < 16; y++) {
+        const mid = 7.5 + 3 * Math.sin(y * 0.45);
+        for (let x = 0; x < 16; x++) {
+          const d = Math.abs(x - mid);
+          if (d > 4) iconPx(g, x, y, (x + y) % 5 ? "#1d3a24" : "#2a5232");
+          else iconPx(g, x, y, iconHue(190 + 40 * Math.sin((y - t * 7) * 0.5), d > 3 ? 30 : 48));
+        }
+      }
+      for (let k = 0; k < 3; k++) {
+        const y = Math.floor((t * 6 + k * 5.3) % 16);
+        iconPx(g, Math.round(7.5 + 3 * Math.sin(y * 0.45)), y, "#e0f8ff");
+      }
+    },
+  },
+  "lianli:Duel": {
+    still: 0.62,
+    draw(g, t) {
+      // two beams charging in from each side and clashing in a spark
+      const p = (t * 0.8) % 1;
+      const reach = Math.min(7, Math.round(p * 11));
+      for (let k = 0; k <= reach; k++) {
+        iconPx(g, k, 8, iconHue(0, 60 - (reach - k) * 3)), iconPx(g, k, 7, iconHue(0, 30));
+        iconPx(g, 15 - k, 8, iconHue(210, 60 - (reach - k) * 3)), iconPx(g, 15 - k, 7, iconHue(210, 30));
+      }
+      if (p > 0.62) {
+        const r = Math.round((p - 0.62) * 12);
+        for (const [dx, dy] of [[0, -1], [0, 1], [1, -1], [-1, 1], [1, 1], [-1, -1]]) iconPx(g, 7 + dx * r, 8 + dy * r, r % 2 ? "#ffffff" : "#ffe27a");
+        iconPx(g, 7, 8, "#ffffff"), iconPx(g, 8, 8, "#ffffff");
+      }
+    },
+  },
+  "lianli:Pioneer": {
+    still: 0.45,
+    draw(g, t) {
+      // a rocket climbing ahead, leaving its color behind it
+      const p = (t * 0.6) % 1;
+      const y = Math.round(14 - p * 16);
+      for (let k = 1; k < 10; k++) {
+        if ((k + Math.floor(t * 10)) % 3 === 0) continue;
+        iconPx(g, 7, y + 3 + k, iconHue(280 + k * 10, 60 - k * 4)), iconPx(g, 8, y + 3 + k, iconHue(280 + k * 10, 55 - k * 4));
+      }
+      iconSprite(g, [".aa.", "abba", "abba", "acca", "c..c"], { a: "#e8e0ff", b: "#7fe8ff", c: "#b4aade" }, 6, y - 2);
+      iconPx(g, 7, y + 3, "#ffc860"), iconPx(g, 8, y + 3, "#ff8c3c");
+      for (const [x, yy] of [[2, 3], [13, 6], [3, 12], [12, 13]]) iconPx(g, x, yy, "#4a4068");
+    },
+  },
+  "lianli:Hourglass": {
+    still: 0.5,
+    draw(g, t) {
+      // sand running from the top bulb into the bottom one
+      const p = (t * 0.35) % 1;
+      iconLine(g, 3, 1, 12, 1, "#c8a060"), iconLine(g, 3, 14, 12, 14, "#c8a060");
+      const glass = "#8a80b0";
+      iconLine(g, 4, 2, 7, 7, glass), iconLine(g, 11, 2, 8, 7, glass), iconLine(g, 7, 8, 4, 13, glass), iconLine(g, 8, 8, 11, 13, glass);
+      const topRows = Math.round((1 - p) * 4);
+      for (let k = 0; k < topRows; k++) { const y = 6 - k, w = 6 - y + 1; for (let x = 8 - w; x < 8 + w - 0; x++) if (x > 4 && x < 11) iconPx(g, x, y, "#ffd060"); }
+      const botRows = Math.round(p * 4);
+      for (let k = 0; k < botRows; k++) { const y = 12 - k, w = y - 8; for (let x = 8 - w; x < 8 + w; x++) iconPx(g, x, y, "#f2b43c"); }
+      if (p < 0.97) for (let y = 7; y < 12 - botRows + 1; y++) if ((y + Math.floor(t * 12)) % 2) iconPx(g, 7 + (y % 2), y, "#ffe27a");
+    },
+  },
+  "lianli:ShuttleRun": {
+    still: 0.3,
+    draw(g, t) {
+      // a light sprinting back and forth between two cones
+      const p = (t * 0.9) % 2;
+      const x = Math.round(3 + (p < 1 ? p : 2 - p) * 9);
+      const dir = p < 1 ? -1 : 1;
+      for (let k = 1; k < 4; k++) iconPx(g, x + dir * k, 9, iconHue(170, 60 - k * 12)), iconPx(g, x + dir * k, 10, iconHue(170, 50 - k * 12));
+      iconPx(g, x, 9, "#e0fff8"), iconPx(g, x, 10, "#7fe8d0"), iconPx(g, x + 1, 9, "#7fe8d0"), iconPx(g, x + 1, 10, "#7fe8d0");
+      for (const cx of [1, 14]) iconSprite(g, [".a.", ".b.", "aaa"], { a: "#ff8c3c", b: "#ffffff" }, cx - 1, 9);
+      iconLine(g, 0, 12, 15, 12, "#4a4068");
+    },
+  },
+  "lianli:GradientRibbon": {
+    still: 0.5,
+    draw(g, t) {
+      // a ribbon waving through a gradient
+      for (let x = 0; x < 16; x++) {
+        const y = 8 + 3.5 * Math.sin(x * 0.55 - t * 3);
+        const twist = Math.cos(x * 0.55 - t * 3);
+        const h = 200 + x * 9;
+        iconPx(g, x, Math.round(y) - 1, iconHue(h, twist > 0 ? 66 : 40));
+        iconPx(g, x, Math.round(y), iconHue(h, twist > 0 ? 56 : 32));
+        iconPx(g, x, Math.round(y) + 1, iconHue(h, twist > 0 ? 44 : 24));
+      }
+    },
+  },
+  "lianli:Staggered": {
+    still: 0.35,
+    draw(g, t) {
+      // steps lighting one after another, every other one offset
+      const lit = Math.floor(t * 5) % 10;
+      for (let k = 0; k < 5; k++) {
+        const x = 1 + k * 3, y = 12 - k * 2 - (k % 2);
+        const on = (k <= lit && lit < 5) || (lit >= 5 && k > lit - 5);
+        for (let dx = 0; dx < 3; dx++) iconPx(g, x + dx, y, on ? iconHue(30 + k * 40, 62) : "#2c2840"), iconPx(g, x + dx, y + 1, on ? iconHue(30 + k * 40, 38) : "#1a1726");
+        for (let yy = y + 2; yy < 16; yy++) iconPx(g, x + 1, yy, "#1a1726");
+      }
+    },
+  },
+  "lianli:Tide": {
+    still: 0.25,
+    draw(g, t) {
+      // water rising and falling up a pier post
+      const level = Math.round(9 + 3.5 * Math.sin(t * 1.6));
+      for (let y = 2; y < 16; y++) iconPx(g, 7, y, "#6a5040"), iconPx(g, 8, y, "#806050");
+      for (let y = 5; y < 16; y += 4) iconPx(g, 8, y, "#4a3a2c");
+      for (let x = 0; x < 16; x++) {
+        const top = level + Math.round(Math.sin(x * 0.9 + t * 4) * 0.6);
+        for (let y = top; y < 16; y++) iconPx(g, x, y, y === top ? "#a0e8ff" : `rgba(47,120,210,${x === 7 || x === 8 ? 0.6 : 1})`);
+      }
+    },
+  },
+  "lianli:Mixing": {
+    still: 0.4,
+    draw(g, t) {
+      // two colors swirled together in a bowl
+      for (let y = 7; y < 14; y++) {
+        for (let x = 2; x < 14; x++) {
+          const dx = x - 7.5, dy = (y - 7) * 1.6;
+          if (dx * dx + dy * dy > 36) continue;
+          const a = Math.atan2(dy, dx) + Math.hypot(dx, dy) * 0.5 - t * 3;
+          iconPx(g, x, y, Math.sin(a * 2) > 0 ? iconHue(320, 58) : iconHue(190, 55));
+        }
+      }
+      iconLine(g, 1, 7, 14, 7, "#b4aade");
+      iconLine(g, 3, 14, 12, 14, "#8a80b0");
+      const sx = Math.round(7.5 + 3 * Math.cos(t * 3)), sy = Math.round(9 + Math.sin(t * 3));
+      iconLine(g, sx, sy, sx + 4, 1, "#e8e0ff");
+    },
+  },
+  "lianli:PingPong": {
+    still: 0.25,
+    draw(g, t) {
+      // a ball rallying between two paddles
+      const p = (t * 0.8) % 2;
+      const q = p < 1 ? p : 2 - p;
+      const x = Math.round(3 + q * 9), y = Math.round(9 - Math.sin(q * Math.PI) * 6);
+      iconPx(g, x, y, "#ffffff"), iconPx(g, x + 1, y, "#ffe0b0"), iconPx(g, x, y + 1, "#ffe0b0"), iconPx(g, x + 1, y + 1, "#ffc060");
+      iconSprite(g, [".a", "aa", "aa", ".b", ".b"], { a: "#e0302a", b: "#c8a060" }, 0, 7);
+      iconSprite(g, ["a.", "aa", "aa", "b.", "b."], { a: "#2a70e0", b: "#c8a060" }, 14, 7);
+      iconLine(g, 0, 13, 15, 13, "#3a6a48"), iconPx(g, 7, 12, "#e8e0ff"), iconPx(g, 8, 12, "#e8e0ff");
+    },
+  },
+  "lianli:Collide": {
+    still: 0.95,
+    draw(g, t) {
+      // two comets meeting in the middle and bursting
+      const p = (t * 0.7) % 1;
+      if (p < 0.6) {
+        const x = Math.round((p / 0.6) * 6.5);
+        for (let k = 0; k < 5; k++) {
+          for (const y of [7, 8]) iconPx(g, x - k, y, iconHue(300, 66 - k * 10)), iconPx(g, 15 - x + k, y, iconHue(180, 66 - k * 10));
+        }
+      } else {
+        const r = (p - 0.6) * 18;
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          for (const rr of [r, r * 0.6]) iconPx(g, Math.round(7.5 + Math.cos(a) * rr), Math.round(7.5 + Math.sin(a) * rr), iconHue(k % 2 ? 300 : 180, 72, 1 - (p - 0.6) * 2));
+        }
+        if (r < 3) for (const [x, y] of [[7, 7], [8, 7], [7, 8], [8, 8]]) iconPx(g, x, y, "#ffffff");
+      }
+    },
+  },
+  "lianli:Reflect": {
+    still: 0.6,
+    draw(g, t) {
+      // a beam bouncing off a mirror
+      for (let y = 1; y < 15; y++) iconPx(g, 14, y, "#b4aade"), iconPx(g, 15, y, "#6a6088");
+      const p = (t * 0.8) % 1;
+      const reach = Math.round(p * 26);
+      const path = [];
+      for (let k = 0; k <= 13; k++) path.push([k, Math.round(2 + k * 0.45)]);
+      for (let k = 1; k <= 13; k++) path.push([13 - k, Math.round(7.85 + k * 0.45)]);
+      path.slice(0, reach).forEach(([x, y], i) => iconPx(g, x, y, iconHue(i < 14 ? 50 : 200, 66 - Math.max(0, reach - i) * 3)));
+      if (reach >= 13 && reach < 18) iconPx(g, 13, 7, "#ffffff"), iconPx(g, 13, 8, "#ffffff");
+    },
+  },
+  "lianli:Wave": {
+    still: 0.2,
+    draw(g, t) {
+      // a wave of light running across a scope
+      for (let x = 0; x < 16; x++) iconPx(g, x, 8, "#24203a");
+      for (let x = 0; x < 16; x++) {
+        const y = Math.round(8 - 4.5 * Math.sin(x * 0.7 - t * 5));
+        iconPx(g, x, y, iconHue(150 + x * 4, 62));
+        iconPx(g, x, y + 1, iconHue(150 + x * 4, 30));
+      }
+    },
+  },
+  "lianli:Paint": {
+    still: 0.6,
+    draw(g, t) {
+      // a brush laying down stroke after stroke of color
+      const p = (t * 0.45) % 1;
+      const strokes = 3;
+      for (let k = 0; k < strokes; k++) {
+        const done = Math.min(1, Math.max(0, p * strokes - k));
+        const y = 3 + k * 4;
+        const end = Math.round(1 + done * 13);
+        for (let x = 1; x < end; x++) iconPx(g, x, y, iconHue(300 - k * 90, 58)), iconPx(g, x, y + 1, iconHue(300 - k * 90, 45));
+        if (done > 0 && done < 1) {
+          iconSprite(g, ["a", "a", "b", "b", "c", "c"], { a: iconHue(300 - k * 90, 62), b: "#d8d8e8", c: "#a06a40" }, end, y - 1);
+        }
+      }
+    },
+  },
+  key_wave: {
+    still: 0.3,
+    draw(g, t) {
+      // a band of color sweeping along the keys
+      iconKeys(g, (col) => {
+        const d = Math.abs(((col - t * 4) % 5 + 5) % 5 - 2);
+        return d < 1.5 ? iconHue(200 + col * 30 + t * 40, 64 - d * 14) : null;
+      });
+    },
+  },
+  key_ripple: {
+    still: 0.5,
+    draw(g, t) {
+      // a ring spreading out from a pressed key
+      const r = (t * 3) % 4;
+      iconKeys(g, (col, row) => {
+        const d = Math.hypot(col - 2, (row - 1.5) * 1.3);
+        if (d < 0.5 && r < 1) return "#ffffff";
+        return Math.abs(d - r) < 0.45 ? iconHue(280 + r * 20, 66 - r * 8) : null;
+      });
+    },
+  },
+  key_highlight: {
+    still: 0.45,
+    draw(g, t) {
+      // keys lighting as they're typed and fading after
+      const typed = [[1, 0], [3, 1], [0, 2], [2, 2], [4, 3], [2, 0], [1, 3], [3, 3]];
+      iconKeys(g, (col, row) => {
+        const i = typed.findIndex(([c, r]) => c === col && r === row);
+        if (i < 0) return null;
+        const age = ((t * 4 - i) % 8 + 8) % 8;
+        return age < 3 ? iconHue(40, 70 - age * 14) : null;
+      });
+    },
+  },
+});
+
+/// The icon an effect shows: Lian Li's own versions share their RGBable twin's, the rest have their own.
 function iconIdOf(effect) {
   if (!effect) return null;
-  const id = effect.kind === "lianli" ? MERGED_MODES[effect.mode] : effect.kind;
+  const id = effect.kind === "lianli" ? MERGED_MODES[effect.mode] || `lianli:${effect.mode}` : effect.kind;
   return id === "drizzle_over" ? "drizzle" : id;
 }
 
