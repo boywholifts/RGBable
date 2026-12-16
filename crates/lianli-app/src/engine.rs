@@ -2470,8 +2470,13 @@ fn drift_ms((ticks, at): (u32, Instant), (master, read_at): (u32, Instant)) -> i
     } else {
         -(read_at - at).as_secs_f64()
     };
+    // the clocks count ticks of the day and start again at midnight, so a device on one
+    // side of midnight and the dongle on the other read a whole day apart: fold that away
+    const DAY: i64 = 86_400 * TICKS_PER_SEC as i64;
     let expected = master.wrapping_add_signed((since * TICKS_PER_SEC).round() as i32);
-    (f64::from(ticks.wrapping_sub(expected) as i32) * 1000.0 / TICKS_PER_SEC).round() as i64
+    let off = i64::from(ticks.wrapping_sub(expected) as i32).rem_euclid(DAY);
+    let off = if off > DAY / 2 { off - DAY } else { off };
+    (off as f64 * 1000.0 / TICKS_PER_SEC).round() as i64
 }
 
 /// The upright overlay frame (1080 × 2288, as the panel stands) as a PNG.
@@ -3007,6 +3012,15 @@ fn prepare_lighting(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clock_just_past_midnight_is_not_a_day_off() {
+        let now = Instant::now();
+        let day = 86_400 * 1600;
+        // the dongle reads just before midnight, the device just after
+        assert_eq!(drift_ms((80, now), (day - 80, now)), 100);
+        assert_eq!(drift_ms((day - 80, now), (80, now)), -100);
+    }
+
     #[test]
     fn clock_drift_matches_l_connects_capture() {
         // dongle 0x206f03 at 19.93 ms, top fans 0x206f10 at 34.42 ms: in step
