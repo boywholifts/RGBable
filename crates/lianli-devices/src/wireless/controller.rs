@@ -127,6 +127,76 @@ pub struct WirelessController {
     /// Per-device target `cmd_seq`; incremented per state-changing command.
     pub(super) target_cmd_seqs: Option<TargetSeqMap>,
     pub(super) convergence_thread: Option<JoinHandle<()>>,
+    /// Reply counts for the diagnostics page.
+    pub(super) link: Arc<Mutex<LinkCounters>>,
+}
+
+/// How the receiver has been answering, kept by the polling thread.
+#[derive(Default)]
+pub(super) struct LinkCounters {
+    ok: u64,
+    broken: u64,
+    /// When recent broken replies came, for the last-minute and last-hour counts.
+    recent: std::collections::VecDeque<Instant>,
+    last_ok: Option<Instant>,
+    last_error: Option<(Instant, String)>,
+    waiting: bool,
+    resets: u32,
+    reconnects: u32,
+}
+
+impl LinkCounters {
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    fn answered(&mut self) {
+        self.ok += 1;
+        self.last_ok = Some(Instant::now());
+        if self.waiting {
+            self.waiting = false;
+            self.reconnects += 1;
+        }
+    }
+
+    fn failed(&mut self, error: String) {
+        let now = Instant::now();
+        self.broken += 1;
+        self.recent.push_back(now);
+        while self.recent.front().is_some_and(|t| now - *t > Self::HOUR) {
+            self.recent.pop_front();
+        }
+        self.last_error = Some((now, error));
+    }
+}
+
+/// A snapshot of how the receiver is answering.
+#[derive(Clone, Debug, Default)]
+pub struct LinkStats {
+    pub connected: bool,
+    pub waiting_for_receiver: bool,
+    pub replies_ok: u64,
+    pub replies_broken: u64,
+    pub broken_last_minute: u32,
+    pub broken_last_hour: u32,
+    pub last_reply_ago: Option<Duration>,
+    pub last_error: Option<(Duration, String)>,
+    pub resets: u32,
+    pub reconnects: u32,
+    pub tx_failures: u32,
+    pub channel: u8,
+    pub master_mac: [u8; 6],
+}
+
+/// What the receiver last heard from one device.
+#[derive(Clone, Debug)]
+pub struct DeviceLink {
+    pub mac: [u8; 6],
+    pub heard_ago: Duration,
+    pub channel: u8,
+    pub fans: u8,
+    pub fan_rpms: Vec<u16>,
+    pub pwm: Vec<u8>,
+    /// Ours (bound to this receiver) rather than one it can only hear.
+    pub ours: bool,
 }
 
 impl Clone for WirelessController {
@@ -157,6 +227,7 @@ impl Clone for WirelessController {
             pending_commands: self.pending_commands.clone(),
             target_cmd_seqs: self.target_cmd_seqs.clone(),
             convergence_thread: None,
+            link: Arc::clone(&self.link),
         }
     }
 }
@@ -191,6 +262,7 @@ impl WirelessController {
             pending_commands: Some(pending_commands),
             target_cmd_seqs: Some(target_cmd_seqs),
             convergence_thread: None,
+            link: Arc::default(),
         }
     }
 
@@ -401,6 +473,7 @@ impl WirelessController {
         let retarget_ctrl = self.clone();
         let rx_running = Arc::clone(&self.rx_running);
         rx_running.store(true, Ordering::Release);
+        let link = Arc::clone(&self.link);
 
         let discovery_done = Arc::new(AtomicBool::new(false));
         let discovery_signal = discovery_done.clone();
@@ -428,6 +501,7 @@ impl WirelessController {
                     if stop_flag.load(Ordering::Acquire) {
                         break;
                     }
+                    link.lock().failed(format!("{err:#}"));
                     consecutive_errors += 1;
                     consecutive_successes = 0;
                     if consecutive_errors == 1 {
@@ -446,11 +520,13 @@ impl WirelessController {
                                     RECEIVER_RECHECK.as_secs()
                                 );
                                 waiting_for_receiver = true;
+                                link.lock().waiting = true;
                             }
                             wait_for_poll(&stop_flag, RECEIVER_RECHECK);
                             continue;
                         }
                         total_resets += 1;
+                        link.lock().resets += 1;
                         warn!(
                             "5 consecutive RX errors, resetting the TX through the RX ({total_resets}/{MAX_RESETS})"
                         );
@@ -479,6 +555,7 @@ impl WirelessController {
                     wait_for_poll(&stop_flag, backoff);
                     continue;
                 }
+                link.lock().answered();
                 if waiting_for_receiver {
                     info!("wireless receiver answering again, resuming");
                     waiting_for_receiver = false;
@@ -648,6 +725,53 @@ impl WirelessController {
         let result = with_transport_recovery(tx, &TX_IDS, "TX", &self.poll_stop, op);
         record_tx_result(&self.tx_failures, &self.poll_stop, &result);
         result
+    }
+
+    /// How the receiver has been answering, for the diagnostics page.
+    pub fn link_stats(&self) -> LinkStats {
+        let now = Instant::now();
+        let link = self.link.lock();
+        let within =
+            |span: Duration| link.recent.iter().filter(|t| now - **t <= span).count() as u32;
+        LinkStats {
+            connected: self.is_connected(),
+            waiting_for_receiver: link.waiting,
+            replies_ok: link.ok,
+            replies_broken: link.broken,
+            broken_last_minute: within(Duration::from_secs(60)),
+            broken_last_hour: within(LinkCounters::HOUR),
+            last_reply_ago: link.last_ok.map(|t| now - t),
+            last_error: link.last_error.as_ref().map(|(t, e)| (now - *t, e.clone())),
+            resets: link.resets,
+            reconnects: link.reconnects,
+            tx_failures: self.tx_failures.load(Ordering::Relaxed),
+            channel: *self.master_channel.lock(),
+            master_mac: *self.master_mac.lock(),
+        }
+    }
+
+    /// What the receiver last heard from each device it can hear.
+    pub fn device_links(&self) -> Vec<DeviceLink> {
+        let now = Instant::now();
+        let ours: Vec<[u8; 6]> = self.devices().iter().map(|d| d.mac).collect();
+        self.device_health
+            .lock()
+            .iter()
+            .filter(|(_, h)| !h.dead)
+            .map(|(mac, h)| {
+                let d = &h.published;
+                let fans = usize::from(d.fan_count.min(4));
+                DeviceLink {
+                    mac: *mac,
+                    heard_ago: now - h.raw_seen,
+                    channel: h.raw_channel,
+                    fans: d.fan_count,
+                    fan_rpms: d.fan_rpms[..fans].to_vec(),
+                    pwm: d.current_pwm[..fans].to_vec(),
+                    ours: ours.contains(mac),
+                }
+            })
+            .collect()
     }
 
     pub fn has_discovered_devices(&self) -> bool {
@@ -1314,6 +1438,22 @@ mod tests {
         controller.stop();
         assert!(controller.poll_stop.load(Ordering::Acquire));
         assert!(controller.convergence_thread.is_none());
+    }
+
+    #[test]
+    fn link_counters_count_broken_replies_and_a_receiver_coming_back() {
+        let mut link = LinkCounters::default();
+        link.answered();
+        link.failed("truncated GetDev response".into());
+        link.failed("truncated GetDev response".into());
+        // an hour-old failure drops out of the recent list on the next one
+        link.recent[0] -= LinkCounters::HOUR + Duration::from_secs(1);
+        link.failed("timeout".into());
+        assert_eq!((link.ok, link.broken, link.recent.len()), (1, 3, 2));
+        link.waiting = true;
+        link.answered();
+        assert!(!link.waiting);
+        assert_eq!(link.reconnects, 1);
     }
 
     #[test]

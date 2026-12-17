@@ -787,3 +787,29 @@ button, select, input, textarea { font-family: inherit; }
 }
 .setting .bg-color { width: 34px; height: 24px; padding: 0; border: 1px solid var(--line, #333); border-radius: 6px; background: none; cursor: pointer; margin-left: 8px; }
 .setting .bg-color[hidden] { display: none; }
+
+/* ---------------------------------------------------------- diagnostics */
+.diag-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.diag-tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.diag-label { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.diag-value { font-size: 20px; font-weight: 700; margin: 4px 0 2px; }
+.diag-sub { font-size: 12px; color: var(--muted); }
+.diag-tile.ok .diag-value { color: var(--ok); }
+.diag-tile.warn .diag-value { color: #e0b040; }
+.diag-tile.bad .diag-value { color: var(--danger); }
+.diag-card { margin-bottom: 14px; }
+.diag-replies { width: 100%; height: 70px; display: block; margin: 10px 0 8px; background: #100c16; border-radius: 8px; }
+.diag-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+.diag-legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.diag-legend .ok::before { background: var(--ok); }
+.diag-legend .bad::before { background: var(--danger); }
+.diag-legend .warn::before { background: #e0b040; }
+.diag-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.diag-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.diag-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.diag-table tr:last-child td { border-bottom: none; }
+.diag-table td.ok { color: var(--ok); }
+.diag-table td.warn { color: #e0b040; }
+.diag-table td.bad { color: var(--danger); }
+.diag-name { font-weight: 600; }
+.diag-nearby { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }

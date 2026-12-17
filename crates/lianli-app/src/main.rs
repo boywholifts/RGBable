@@ -95,6 +95,44 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+#[derive(Serialize)]
+struct DiagnosticsView {
+    #[serde(flatten)]
+    engine: engine::Diagnostics,
+    openrgb_connected: bool,
+    openrgb_devices: usize,
+    openrgb_for_s: Option<u64>,
+    log: String,
+}
+
+/// The live diagnostics page. Off the UI thread, like overview.
+#[tauri::command(async)]
+fn diagnostics(state: State<'_, AppState>) -> DiagnosticsView {
+    DiagnosticsView {
+        engine: state.engine.diagnostics(),
+        openrgb_connected: state.openrgb.is_connected(),
+        openrgb_devices: state.openrgb.device_names().len(),
+        openrgb_for_s: state.openrgb.connected_for().map(|d| d.as_secs()),
+        log: data_dir().join("rgbable.log").display().to_string(),
+    }
+}
+
+/// Shows the log file in Explorer.
+#[tauri::command]
+fn show_log() -> Result<(), String> {
+    let log = data_dir().join("rgbable.log");
+    let mut open = if cfg!(windows) {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(format!("/select,{}", log.display()));
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(data_dir());
+        c
+    };
+    open.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Runs off the UI thread: it takes locks the lighting threads also hold.
 #[tauri::command(async)]
 fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
@@ -1962,6 +2000,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             overview,
+            diagnostics,
+            show_log,
             set_color,
             set_all,
             rename,

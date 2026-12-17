@@ -402,6 +402,73 @@ fn write_config_safely(path: &Path, text: &str) -> std::io::Result<()> {
 
 // ------------------------------------------------------------------ public view types
 
+#[derive(Serialize)]
+pub struct Diagnostics {
+    pub version: &'static str,
+    pub uptime_s: u64,
+    pub status: String,
+    pub screen: String,
+    pub receiver: Option<ReceiverDiag>,
+    pub devices: Vec<DeviceDiag>,
+    /// Devices the receiver hears that belong to another receiver.
+    pub nearby: Vec<NearbyDiag>,
+}
+
+#[derive(Serialize)]
+pub struct ReceiverDiag {
+    pub connected: bool,
+    pub waiting: bool,
+    pub channel: u8,
+    pub master_mac: String,
+    pub replies_ok: u64,
+    pub replies_broken: u64,
+    pub broken_last_minute: u32,
+    pub broken_last_hour: u32,
+    pub last_reply_ms: Option<u64>,
+    pub last_error: Option<String>,
+    pub last_error_ms: Option<u64>,
+    pub resets: u32,
+    pub reconnects: u32,
+    pub tx_failures: u32,
+}
+
+#[derive(Serialize)]
+pub struct DeviceDiag {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub model: String,
+    pub wireless: bool,
+    pub heard_ms: Option<u64>,
+    pub channel: Option<u8>,
+    pub rpm: Vec<u16>,
+    pub pwm: Vec<u8>,
+    pub showing: bool,
+    pub frames: usize,
+    pub bytes: usize,
+    pub frame_ms: u32,
+    pub shrink: u8,
+    pub uploads: u32,
+    pub missed: u32,
+    pub sent_ms: Option<u64>,
+    pub confirmed_ms: Option<u64>,
+    pub drift_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct NearbyDiag {
+    pub mac: String,
+    pub channel: u8,
+    pub heard_ms: u64,
+}
+
+fn mac_text(mac: &[u8; 6]) -> String {
+    mac.iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceView {
     pub id: String,
@@ -474,6 +541,23 @@ struct Controller {
     warmth: std::sync::atomic::AtomicI8,
     /// The device has confirmed (or was given up on for) its latest lighting.
     settled: AtomicBool,
+    /// How its lighting uploads have gone, for the diagnostics page.
+    diag: Mutex<LightingDiag>,
+}
+
+#[derive(Default, Clone)]
+struct LightingDiag {
+    frames: usize,
+    bytes: usize,
+    frame_ms: u32,
+    /// How far the effect had to be cut down to land (0 is full size).
+    shrink: u8,
+    uploads: u32,
+    /// Uploads the device never confirmed.
+    missed: u32,
+    sent_at: Option<Instant>,
+    confirmed_at: Option<Instant>,
+    drift_ms: Option<i64>,
 }
 
 impl Controller {
@@ -550,6 +634,90 @@ impl Engine {
 
     pub fn config(&self) -> Config {
         self.config.lock().clone()
+    }
+
+    /// A live picture of the receiver, the devices and how their lighting is landing, for
+    /// the diagnostics page.
+    pub fn diagnostics(&self) -> Diagnostics {
+        let ms = |d: Duration| d.as_millis() as u64;
+        let wireless = self.wireless.read().clone();
+        let receiver = wireless.as_ref().map(|w| {
+            let link = w.link_stats();
+            ReceiverDiag {
+                connected: link.connected,
+                waiting: link.waiting_for_receiver,
+                channel: link.channel,
+                master_mac: mac_text(&link.master_mac),
+                replies_ok: link.replies_ok,
+                replies_broken: link.replies_broken,
+                broken_last_minute: link.broken_last_minute,
+                broken_last_hour: link.broken_last_hour,
+                last_reply_ms: link.last_reply_ago.map(ms),
+                last_error: link.last_error.as_ref().map(|(_, e)| e.clone()),
+                last_error_ms: link.last_error.as_ref().map(|(ago, _)| ms(*ago)),
+                resets: link.resets,
+                reconnects: link.reconnects,
+                tx_failures: link.tx_failures,
+            }
+        });
+        let links = wireless
+            .as_ref()
+            .map(|w| w.device_links())
+            .unwrap_or_default();
+        let views = self.devices();
+        let controllers = self.controllers.read().clone();
+        let mut devices: Vec<DeviceDiag> = controllers
+            .iter()
+            .map(|ctl| {
+                let view = views.iter().find(|v| v.id == ctl.id);
+                let diag = ctl.diag.lock().clone();
+                let link = match &ctl.target {
+                    Target::Wireless { mac } => links.iter().find(|l| &l.mac == mac),
+                    _ => None,
+                };
+                DeviceDiag {
+                    id: ctl.id.clone(),
+                    name: view.map_or_else(|| ctl.id.clone(), |v| v.name.clone()),
+                    kind: ctl.kind,
+                    model: ctl.model.clone(),
+                    wireless: matches!(ctl.target, Target::Wireless { .. }),
+                    heard_ms: link.map(|l| ms(l.heard_ago)),
+                    channel: link.map(|l| l.channel),
+                    rpm: link.map(|l| l.fan_rpms.clone()).unwrap_or_default(),
+                    pwm: link.map(|l| l.pwm.clone()).unwrap_or_default(),
+                    showing: ctl.settled.load(Ordering::Acquire),
+                    frames: diag.frames,
+                    bytes: diag.bytes,
+                    frame_ms: diag.frame_ms,
+                    shrink: diag.shrink,
+                    uploads: diag.uploads,
+                    missed: diag.missed,
+                    sent_ms: diag.sent_at.map(|t| ms(t.elapsed())),
+                    confirmed_ms: diag.confirmed_at.map(|t| ms(t.elapsed())),
+                    drift_ms: diag.drift_ms,
+                }
+            })
+            .collect();
+        devices.sort_by_key(|d| !d.wireless);
+        let ours: Vec<String> = devices.iter().map(|d| d.id.clone()).collect();
+        let nearby = links
+            .iter()
+            .filter(|l| !l.ours && !ours.contains(&mac_text(&l.mac)))
+            .map(|l| NearbyDiag {
+                mac: mac_text(&l.mac),
+                channel: l.channel,
+                heard_ms: ms(l.heard_ago),
+            })
+            .collect();
+        Diagnostics {
+            version: env!("CARGO_PKG_VERSION"),
+            uptime_s: self.started.elapsed().as_secs(),
+            status: self.status(),
+            screen: self.oled_state.read().clone(),
+            receiver,
+            devices,
+            nearby,
+        }
     }
 
     pub fn status(&self) -> String {
@@ -1153,6 +1321,7 @@ impl Engine {
                 dark: AtomicBool::new(false),
                 warmth: std::sync::atomic::AtomicI8::new(render::GLOBAL_WARMTH),
                 settled: AtomicBool::new(true),
+                diag: Default::default(),
             }));
         }
         if let Some(ring) = ring {
@@ -1173,6 +1342,7 @@ impl Engine {
                 dark: AtomicBool::new(false),
                 warmth: std::sync::atomic::AtomicI8::new(render::GLOBAL_WARMTH),
                 settled: AtomicBool::new(true),
+                diag: Default::default(),
             }));
         }
         for part in self.wired.read().iter() {
@@ -1194,6 +1364,7 @@ impl Engine {
                 dark: AtomicBool::new(false),
                 warmth: std::sync::atomic::AtomicI8::new(render::GLOBAL_WARMTH),
                 settled: AtomicBool::new(true),
+                diag: Default::default(),
             }));
         }
         *self.controllers.write() = list;
@@ -1780,6 +1951,7 @@ impl Engine {
                             let upload = upload.clone();
                             states.insert(mac, State::Settled { upload, strikes: 0 });
                             ctl.settled.store(true, Ordering::Release);
+                            ctl.diag.lock().confirmed_at = Some(Instant::now());
                             None
                         } else if sent.elapsed() < CONFIRM_WAIT {
                             None
@@ -1799,6 +1971,7 @@ impl Engine {
                                 "{}: effect not confirmed, retrying it smaller (level {level})",
                                 ctl.id
                             );
+                            ctl.diag.lock().missed += 1;
                             // counted afresh at the new size, so an upload that can't even
                             // be prepared doesn't shrink it again a moment later
                             let upload = upload.clone();
@@ -1813,6 +1986,7 @@ impl Engine {
                             Some((None, 0))
                         } else if *sends > RESENDS {
                             warn!("{}: lighting not confirmed after {sends} sends, checking again later", ctl.id);
+                            ctl.diag.lock().missed += 1;
                             let upload = upload.clone();
                             states.insert(mac, State::Settled { upload, strikes: 0 });
                             ctl.settled.store(true, Ordering::Release);
@@ -1890,6 +2064,11 @@ impl Engine {
                 sent_any = true;
                 match result {
                     Ok(upload) => {
+                        {
+                            let mut diag = ctl.diag.lock();
+                            diag.uploads += 1;
+                            diag.sent_at = Some(Instant::now());
+                        }
                         states.insert(
                             mac,
                             State::Pending {
@@ -1928,6 +2107,7 @@ impl Engine {
                     let drift = master.and_then(|master| {
                         clock_drift_ms(devices.iter().find(|d| &d.mac == mac)?, master)
                     });
+                    ctl.diag.lock().drift_ms = drift;
                     if let Some(ms) = drift {
                         drifts.push(format!("{} {ms:+} ms", ctl.id));
                         // all off by the same is the dongle's reading being stale (as after
@@ -2996,12 +3176,20 @@ fn prepare_lighting(
         warn!("{}: showing its effect as a still frame", ctl.id);
         render::still(&lighting, &base, &ctl.zones, ctl.profile)?
     };
+    let bytes = frames.compressed_len().unwrap_or(0);
     info!(
         "{}: {} frames, {} bytes",
         ctl.id,
         frames.frames.len(),
-        frames.compressed_len().unwrap_or(0)
+        bytes
     );
+    {
+        let mut diag = ctl.diag.lock();
+        diag.frames = frames.frames.len();
+        diag.bytes = bytes;
+        diag.frame_ms = frames.timing.interval_hundredths / 160;
+        diag.shrink = shrink;
+    }
     let frames = frames.on_clock(delay_ms, master_clock(wireless));
     let mut frames = frames;
     for frame in &mut frames.frames {

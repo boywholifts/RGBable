@@ -328,6 +328,7 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
     use crate::effects::Effect;
     commands! { app, cmd, args;
         overview [state] {} res;
+        diagnostics [state] {} val;
         set_across [state] { id: String, across: bool } res;
         set_reverse [state] { id: String, reverse: bool } res;
         set_off [state] { id: String, off: bool } res;

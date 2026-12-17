@@ -20,7 +20,7 @@ mod v2_hid;
 pub use aio::pump_rpm_to_timer;
 pub use bind::bind_transmitted;
 pub use clock_sync::{build_payload, SensorSnapshot};
-pub use controller::WirelessController;
+pub use controller::{DeviceLink, LinkStats, WirelessController};
 pub use discovery::{read_only_snapshot, DiscoveredDevice, SnapshotRecord};
 pub use fan_type::WirelessFanType;
 pub use recovery::{Dongle, DonglePresence, RecoveryAttempt, RecoveryLadder, RecoveryPlan};

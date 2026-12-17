@@ -28,6 +28,7 @@
       <button class="nav" data-page="oled"><span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>HydroShift screen</button>
       <button class="nav" data-page="fanscreens" hidden><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></span>Fan screens</button>
       <button class="nav" data-page="monitor"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7 2 0 3 2 1 4l-3 3M14 12c4 0 7 1 7 4 0 2-2 3-4 1l-3-3M12 14c0 4-1 7-4 7-2 0-3-2-1-4l3-3M10 12c-4 0-7-1-7-4 0-2 2-3 4-1l3 3"/></svg></span>Cooling</button>
+      <button class="nav" data-page="diagnostics"><span class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></span>Diagnostics</button>
       <button class="nav" data-page="settings"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>Settings</button>
     </nav>
     <div class="sidebar-foot">
@@ -346,6 +347,31 @@
     </section>
 
     <!-- Settings -->
+    <section class="page" id="page-diagnostics">
+      <header class="page-head">
+        <div><h1>Diagnostics</h1><p class="muted">Live, every second: how the wireless receiver is answering and how each device's lighting is landing.</p></div>
+        <button class="btn" id="diag-show-log">Show log file</button>
+      </header>
+      <div class="diag-tiles" id="diag-tiles"></div>
+      <div class="card diag-card">
+        <div class="section-head"><div class="card-title">Receiver replies, last 5 minutes</div><div class="diag-legend"><span class="ok">answered</span><span class="bad">broken</span><span class="warn">receiver gone</span></div></div>
+        <canvas id="diag-replies" class="diag-replies"></canvas>
+        <div class="muted small" id="diag-error"></div>
+      </div>
+      <div class="card diag-card">
+        <div class="card-title">Devices</div>
+        <table class="diag-table">
+          <thead><tr><th>Device</th><th>Last heard</th><th>Clock</th><th>Lighting</th><th>Last upload</th><th>Fans</th></tr></thead>
+          <tbody id="diag-devices"></tbody>
+        </table>
+      </div>
+      <div class="card diag-card" id="diag-nearby-card" hidden>
+        <div class="card-title">Nearby devices on another receiver</div>
+        <p class="muted small">The receiver hears these but they belong to someone else's receiver, such as another PC in the room.</p>
+        <ul class="diag-nearby" id="diag-nearby"></ul>
+      </div>
+    </section>
+
     <section class="page" id="page-settings">
       <header class="page-head"><div><h1>Settings</h1></div></header>
       <div class="card">
@@ -598,6 +624,7 @@
   <script src="devices.js"></script>
   <script src="fans.js"></script>
   <script src="light-profiles.js"></script>
+  <script src="diagnostics.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
