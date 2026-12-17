@@ -386,9 +386,9 @@
           <tbody id="rec-rows"></tbody>
         </table>
         <div class="section-head" style="margin-top:14px">
-          <div><div class="card-title">Automatic test run</div><div class="muted small" id="run-status">Takes turns between the old settings (fan speed every second, no hold) and the current defaults, 15 minutes at a time with a recording running. Same effect: your lighting re-sent every 2 minutes, 2 hours. Switching effects: a new effect on every device every 90 seconds, 1 h 30 min, then your lighting is put back (it's also saved as the lighting profile "Before wireless test"). Results go to radio-tests.txt beside the log.</div></div>
+          <div><div class="card-title">Automatic test run</div><div class="muted small" id="run-status">Each run writes its results to radio-tests.txt beside the log. Same effect: the old settings and the current defaults take turns, 6 minutes each, with your lighting re-sent every minute (48 min). Switching effects: the same, with a new effect on every device every 45 seconds, then your lighting is put back (36 min; it is also saved as the lighting profile "Before wireless test"). Channel sweep: your channel, then 18, 28 and 38, 6 minutes each; every device has to follow each move or it goes back and stops, and it only moves to a channel that is clearly cleaner (about 25 min).</div></div>
           <div class="section-tools">
-            <select id="run-plan"><option value="steady">Same effect</option><option value="switching">Switching effects</option></select>
+            <select id="run-plan"><option value="steady">Same effect</option><option value="switching">Switching effects</option><option value="channels">Channel sweep</option></select>
             <button class="btn" id="run-toggle">Run all tests</button>
           </div>
         </div>

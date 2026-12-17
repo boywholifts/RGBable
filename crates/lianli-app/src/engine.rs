@@ -71,6 +71,10 @@ pub struct Config {
     /// Install updates on the chosen channel without asking.
     #[serde(default)]
     pub auto_update: bool,
+    /// The wireless channel a channel sweep picked. The receiver starts on its own each
+    /// time, so this is applied again after it connects.
+    #[serde(default)]
+    pub wireless_channel: Option<u8>,
     #[serde(default)]
     pub groups: Vec<GroupConfig>,
     #[serde(default)]
@@ -1096,6 +1100,12 @@ impl Engine {
             self.set_status("Connecting to the wireless dongle");
         }
         let wireless = Arc::new(connect_wireless());
+        if let Some(channel) = self.config().wireless_channel {
+            info!("moving the wireless to channel {channel}, picked by a channel sweep");
+            if let Err(e) = wireless.switch_channel(channel) {
+                warn!("moving the wireless to channel {channel}: {e:#}");
+            }
+        }
         self.repair_pairing(&wireless);
         let devices = wireless.devices();
         info!("{} wireless device(s) online", devices.len());
@@ -1727,6 +1737,16 @@ impl Engine {
         self.save_config();
     }
 
+    /// The receiver, once connected.
+    pub fn wireless(&self) -> Option<Arc<WirelessController>> {
+        self.wireless.read().clone()
+    }
+
+    pub fn set_wireless_channel(&self, channel: Option<u8>) {
+        self.config.lock().wireless_channel = channel;
+        self.save_config();
+    }
+
     pub fn set_auto_update(&self, on: bool) {
         self.config.lock().auto_update = on;
         self.save_config();
@@ -1878,6 +1898,14 @@ impl Engine {
     fn rgb_writer(self: &Arc<Self>, wireless: &WirelessController) {
         const SPACING: Duration = Duration::from_millis(150);
         const CONFIRM_WAIT: Duration = Duration::from_millis(1500);
+        // A bigger upload takes the device longer to take in, so it gets longer to confirm
+        // before it counts as missed (test runs: the big effects missed most).
+        let confirm_wait = |upload: &WirelessRgbUpload| {
+            CONFIRM_WAIT + Duration::from_millis(upload.byte_len() as u64 * 400 / 1024)
+        };
+        // A new upload waits for the one before (to any device) to land, up to this long,
+        // so every device switching at once doesn't fill the radio with overlapping uploads.
+        const ONE_AT_A_TIME: Duration = Duration::from_millis(900);
         const RESENDS: u8 = 4;
         const MB_SYNC_WAIT: Duration = Duration::from_millis(250);
         const ERROR_BACKOFF: Duration = Duration::from_secs(1);
@@ -1919,6 +1947,16 @@ impl Engine {
         // each device's layout-change count when last seen (see identity_changes)
         let mut identity_seen: BTreeMap<[u8; 6], u32> = BTreeMap::new();
         let mut full_retries: BTreeMap<[u8; 6], u32> = BTreeMap::new();
+        // The size each device's lighting last landed at, by device and lighting, so a
+        // device that needed a smaller version starts there next time instead of failing
+        // first (the full one is still tried again later, as for any shrunk effect).
+        let mut fits_at: BTreeMap<([u8; 6], u64), u8> = BTreeMap::new();
+        let lighting_key = |ctl: &Controller| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{:?}", ctl.shown_lighting()).hash(&mut h);
+            h.finish()
+        };
         let mut last_verify = Instant::now();
         let mut last_ring_frame = Instant::now();
         // Each device reports its own RF clock; under L-Connect they stay within a few ms
@@ -1956,12 +1994,17 @@ impl Engine {
                             if !shrink.contains_key(&mac) {
                                 full_retries.remove(&mac);
                             }
+                            let key = (mac, lighting_key(ctl));
+                            match shrink.get(&mac) {
+                                Some(&level) => fits_at.insert(key, level),
+                                None => fits_at.remove(&key),
+                            };
                             let upload = upload.clone();
                             states.insert(mac, State::Settled { upload, strikes: 0 });
                             ctl.settled.store(true, Ordering::Release);
                             ctl.diag.lock().confirmed_at = Some(Instant::now());
                             None
-                        } else if sent.elapsed() < CONFIRM_WAIT {
+                        } else if sent.elapsed() < confirm_wait(upload) {
                             None
                         } else if !wireless.heard_recently(&mac) && sent.elapsed() < UNHEARD_WAIT {
                             // the receiver hasn't reported it lately, so whether it landed
@@ -2014,11 +2057,20 @@ impl Engine {
                 // The newer lighting waits for the first to land (or time out).
                 if let Some(State::Pending { upload, sent, .. }) = states.get(&mac) {
                     if dirty
-                        && sent.elapsed() < CONFIRM_WAIT
+                        && sent.elapsed() < confirm_wait(upload)
                         && !wireless.rgb_upload_applied(&mac, upload.effect_index())
                     {
                         continue;
                     }
+                }
+                let busy = states.iter().any(|(other, state)| {
+                    *other != mac
+                        && matches!(state, State::Pending { upload, sent, .. }
+                            if sent.elapsed() < ONE_AT_A_TIME
+                                && !wireless.rgb_upload_applied(other, upload.effect_index()))
+                });
+                if busy {
+                    continue;
                 }
 
                 match wireless.mb_rgb_ready_for_upload(&mac) {
@@ -2064,6 +2116,11 @@ impl Engine {
                             shrink.remove(&mac);
                             shrunk_at.remove(&mac);
                             unsaved = Some(Instant::now());
+                            if let Some(&level) = fits_at.get(&(mac, lighting_key(ctl))) {
+                                info!("{}: starting at level {level}, where this lighting fit last time", ctl.id);
+                                shrink.insert(mac, level);
+                                shrunk_at.insert(mac, Instant::now());
+                            }
                         }
                         (prepare(shrink.get(&mac).copied().unwrap_or(0)), 0)
                     }

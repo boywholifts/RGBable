@@ -15,12 +15,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tracing::info;
+use tracing::{info, warn};
 
 /// Long enough for a few hundred replies and several uploads per phase.
-const PHASE: Duration = Duration::from_secs(15 * 60);
+const PHASE: Duration = Duration::from_secs(6 * 60);
 /// Every device gets its lighting again this often, so each phase has uploads to watch.
-const RELIGHT_EVERY: Duration = Duration::from_secs(2 * 60);
+const RELIGHT_EVERY: Duration = Duration::from_secs(60);
 const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy)]
@@ -60,6 +60,7 @@ pub enum Plan {
     #[default]
     Steady,
     Switching,
+    Channels,
 }
 
 impl Plan {
@@ -67,11 +68,12 @@ impl Plan {
         match self {
             Plan::Steady => &STEADY,
             Plan::Switching => &SWITCHING,
+            Plan::Channels => &[],
         }
     }
 }
 
-const SWITCH_EVERY: Duration = Duration::from_secs(90);
+const SWITCH_EVERY: Duration = Duration::from_secs(45);
 /// The name the lighting from before a switching run is saved under, so it can be put
 /// back by hand if RGBable stops part way.
 pub const SAVED_PROFILE: &str = "Before wireless test";
@@ -252,6 +254,11 @@ impl TestRun {
         std::thread::Builder::new()
             .name("radio-test".into())
             .spawn(move || {
+                if plan == Plan::Channels {
+                    run.channel_sweep(&engine, &out);
+                    run.finish();
+                    return;
+                }
                 info!("Wireless test run ({plan:?}) started: {} phases of {} min", phases.len(), PHASE.as_secs() / 60);
                 let mut effects = switching_effects().into_iter().cycle();
                 for (index, phase) in phases.iter().enumerate() {
@@ -281,6 +288,83 @@ impl TestRun {
                 info!("Wireless test run finished; results in {}", out.display());
             })
             .is_ok()
+    }
+
+    fn finish(&self) {
+        restore();
+        let mut state = self.state.lock();
+        state.running = false;
+        state.phase = None;
+        drop(state);
+        self.running.store(false, Ordering::Release);
+    }
+
+    /// Tries the receiver on a few channels, a few minutes each with normal traffic, and
+    /// keeps the one with the fewest broken replies. After each move every device has to
+    /// be heard on the new channel, or the sweep goes back to where it started and stops.
+    fn channel_sweep(&self, engine: &Engine, out: &std::path::Path) {
+        let Some(wireless) = engine.wireless() else {
+            info!("Channel sweep: no receiver");
+            return;
+        };
+        let start = wireless.link_stats().channel;
+        let mut channels = vec![start];
+        channels.extend(SWEEP_CHANNELS.iter().copied().filter(|c| *c != start));
+        self.state.lock().phases = channels.len();
+        info!("Channel sweep started from channel {start}: trying {channels:?}");
+        let mut scores: Vec<(u8, u64, u64)> = Vec::new();
+        for (index, &channel) in channels.iter().enumerate() {
+            if self.stop.load(Ordering::Acquire) {
+                break;
+            }
+            if !move_to(&wireless, channel) {
+                warn!("Channel sweep: not every device followed to channel {channel}; going back to {start}");
+                move_to(&wireless, start);
+                break;
+            }
+            let name = channel_name(channel, start);
+            let (result, stopped) = self.phase(engine, index, Phase { name, ..CANDIDATE }, None);
+            info!(
+                "Channel sweep {name}: {} replies, {} broken",
+                result.replies, result.broken
+            );
+            scores.push((channel, result.replies, result.broken));
+            self.state.lock().results.push(result);
+            let _ = std::fs::write(out, report(&self.state.lock().results));
+            if stopped {
+                break;
+            }
+        }
+        let share = |&(_, n, b): &(u8, u64, u64)| {
+            if n == 0 {
+                f64::MAX
+            } else {
+                b as f64 / n as f64
+            }
+        };
+        let here = scores
+            .iter()
+            .find(|s| s.0 == start)
+            .map(share)
+            .unwrap_or(f64::MAX);
+        let best = scores
+            .iter()
+            .min_by(|a, b| share(a).total_cmp(&share(b)))
+            .copied();
+        // only worth moving for a clear win, as one burst of interference can tip a phase
+        let pick = match best {
+            Some(best) if best.0 != start && share(&best) < here * 0.6 => best.0,
+            _ => start,
+        };
+        if move_to(&wireless, pick) {
+            engine.set_wireless_channel(
+                (pick != start || engine.config().wireless_channel.is_some()).then_some(pick),
+            );
+            info!("Channel sweep finished: staying on channel {pick}");
+        } else {
+            move_to(&wireless, start);
+            warn!("Channel sweep finished: back on channel {start}");
+        }
     }
 
     fn phase(
@@ -429,6 +513,85 @@ pub fn recover(engine: &Engine) {
     if back {
         info!("A wireless test run didn't finish; put the lighting back as it was before it");
     }
+}
+
+/// Even channels spread across the band (the receiver's own is tried first).
+const SWEEP_CHANNELS: [u8; 4] = [8, 18, 28, 38];
+
+fn channel_name(channel: u8, start: u8) -> &'static str {
+    const NAMES: [&str; 40] = [
+        "Channel 0",
+        "Channel 1",
+        "Channel 2",
+        "Channel 3",
+        "Channel 4",
+        "Channel 5",
+        "Channel 6",
+        "Channel 7",
+        "Channel 8",
+        "Channel 9",
+        "Channel 10",
+        "Channel 11",
+        "Channel 12",
+        "Channel 13",
+        "Channel 14",
+        "Channel 15",
+        "Channel 16",
+        "Channel 17",
+        "Channel 18",
+        "Channel 19",
+        "Channel 20",
+        "Channel 21",
+        "Channel 22",
+        "Channel 23",
+        "Channel 24",
+        "Channel 25",
+        "Channel 26",
+        "Channel 27",
+        "Channel 28",
+        "Channel 29",
+        "Channel 30",
+        "Channel 31",
+        "Channel 32",
+        "Channel 33",
+        "Channel 34",
+        "Channel 35",
+        "Channel 36",
+        "Channel 37",
+        "Channel 38",
+        "Channel 39",
+    ];
+    if channel == start {
+        "Your channel (start)"
+    } else {
+        NAMES
+            .get(usize::from(channel))
+            .copied()
+            .unwrap_or("Channel ?")
+    }
+}
+
+/// Moves the receiver and every device to `channel`, then waits (up to 45 s) until every
+/// device is heard on it. False if one didn't follow.
+fn move_to(wireless: &lianli_devices::wireless::WirelessController, channel: u8) -> bool {
+    if let Err(e) = wireless.switch_channel(channel) {
+        warn!("Channel sweep: moving to channel {channel}: {e:#}");
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline {
+        let links = wireless.device_links();
+        let ours: Vec<_> = links.iter().filter(|l| l.ours).collect();
+        if !ours.is_empty()
+            && ours
+                .iter()
+                .all(|l| l.channel == channel && l.heard_ago < Duration::from_secs(3))
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
 }
 
 /// Puts every switch back to its default.

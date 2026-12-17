@@ -30,6 +30,11 @@ impl WirelessRgbUpload {
     pub fn effect_index(&self) -> [u8; 4] {
         self.effect_index
     }
+
+    /// The compressed size that goes over the air.
+    pub fn byte_len(&self) -> usize {
+        self.compressed.len()
+    }
     pub fn new(
         frames: &[Vec<[u8; 3]>],
         interval_ms: u16,
