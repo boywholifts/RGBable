@@ -442,7 +442,8 @@ $("#power-on-save").addEventListener("click", async () => {
     if (!r) return;
     const parts = [];
     if (r.saved.length) parts.push(`Saved on ${r.saved.join(", ")}.`);
-    if (r.unsupported.length) parts.push(`${r.unsupported.join(", ")} can't keep lighting in memory.`);
+    if (r.unsupported.length)
+      parts.push(`RGBable can't save to ${r.unsupported.join(", ")}: they keep whatever they last stored themselves (for example, lighting saved with their maker's app).`);
     if (r.failed.length) parts.push(`Couldn't save on ${r.failed.join(", ")}; see the log.`);
     $("#power-on-result").textContent = parts.join(" ") || "No OpenRGB devices are connected.";
   } finally {

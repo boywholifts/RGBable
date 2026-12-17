@@ -36,11 +36,7 @@ fn sample(file: &Path) -> Result<Vec<[u8; 3]>> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    Ok(output
-        .stdout
-        .chunks_exact(3)
-        .map(|c| [c[0], c[1], c[2]])
-        .collect())
+    Ok(output.stdout.as_chunks::<3>().0.to_vec())
 }
 
 const HUE_BINS: usize = 36;

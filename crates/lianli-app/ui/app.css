@@ -825,3 +825,8 @@ button, select, input, textarea { font-family: inherit; }
 .diag-events li.bad { color: var(--danger); }
 .diag-events li.ok { color: var(--ok); }
 .warn-text { color: #e0b040; }
+.startup-saved-row { margin-top: 12px; }
+.startup-saved-row:not(:has(#startup-resave:not([hidden]))):not(:has(#startup-saved:not(:empty))) { display: none; }
+#power-on-mode, #power-on-save { margin-top: 4px; }
+.sub-setting > p.muted.small + .row { margin-top: 14px; }
+.sub-setting .row + .muted.small, #power-on-result { display: block; margin-top: 12px; }

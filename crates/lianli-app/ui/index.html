@@ -453,10 +453,12 @@
           <div>
             <div>Before you sign in</div>
             <div class="muted small">Nothing, or a profile. It's saved to your Lian Li fans and Strimers as soon as you pick it or change the profile: <b>they show it for a few seconds while it saves, then go back to your lighting</b>. Shutdown no longer waits for anything. Your own lighting comes back once you've signed in.</div>
-            <div class="muted small" id="startup-saved"></div>
-            <button class="btn" id="startup-resave" hidden>Save to devices again</button>
           </div>
           <select id="startup-profile"></select>
+        </div>
+        <div class="row startup-saved-row">
+          <button class="btn" id="startup-resave" hidden>Save to devices again</button>
+          <span class="muted small" id="startup-saved"></span>
         </div>
         <label class="check startup-locked"><input type="checkbox" id="startup-locked" /> Also show it while the PC is locked</label>
         <div class="sub-setting">
