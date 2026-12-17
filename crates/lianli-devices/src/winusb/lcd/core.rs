@@ -1,4 +1,4 @@
-use super::playback::{LcdTransferInterrupted, PlaybackState};
+use super::playback::{LcdRediscoveryRequired, LcdTransferInterrupted, PlaybackState};
 use super::ring::{RingDelivery, RingKey};
 use crate::crypto::PacketBuilder;
 use anyhow::{bail, Context, Result};
@@ -868,7 +868,7 @@ impl WinUsbLcdCore {
             bail!("LCD stopping; skipping recovery");
         }
         if self.device_gone {
-            bail!("device handle is stale; re-discovery required");
+            return Err(LcdRediscoveryRequired.into());
         }
         self.consecutive_failures += 1;
 
@@ -898,7 +898,8 @@ impl WinUsbLcdCore {
         }
 
         self.device_gone = true;
-        bail!("device unresponsive after recovery attempts; re-discovery required")
+        Err(anyhow::Error::new(LcdRediscoveryRequired)
+            .context("device unresponsive after recovery attempts"))
     }
 
     fn read_response(&mut self, context: &str) -> Option<LcdResponse> {
@@ -1716,6 +1717,13 @@ fn device_unplugged(error: &anyhow::Error) -> bool {
     )
 }
 
+/// The screen's USB handle is gone (unplugged, or it reset and came back on the same port):
+/// it has to be found and opened again, and nothing about what was sent is to blame.
+pub fn lost_lcd_handle(error: &anyhow::Error) -> bool {
+    !lianli_transport::usb::shutting_down()
+        && (error.downcast_ref::<LcdRediscoveryRequired>().is_some() || device_unplugged(error))
+}
+
 /// An unplugged device takes the detach path, and shutdown recreates nothing.
 fn wedges_the_lcd(error: &anyhow::Error) -> bool {
     !lianli_transport::usb::shutting_down() && !device_unplugged(error)
@@ -2063,5 +2071,24 @@ mod h264_negotiation_tests {
         assert_eq!(state.get().unwrap_or(DEFAULT_H264_CHUNK_SIZE), 202_752);
         assert_eq!(state.update(&response(32_768)), Some(32_768));
         assert_eq!(state.get(), Some(32_768));
+    }
+}
+
+#[cfg(test)]
+mod lost_handle_tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_or_unplugged_screen_counts_as_lost_but_a_bad_frame_does_not() {
+        let stale =
+            anyhow::Error::new(LcdRediscoveryRequired).context("recovering from a write error");
+        assert!(lost_lcd_handle(&stale));
+        let unplugged =
+            anyhow::Error::from(lianli_transport::TransportError::Usb(rusb::Error::NoDevice))
+                .context("recovering from a write error");
+        assert!(lost_lcd_handle(&unplugged));
+        assert!(!lost_lcd_handle(&anyhow::anyhow!(
+            "frame payload 999999 exceeds LCD limit 1000"
+        )));
     }
 }

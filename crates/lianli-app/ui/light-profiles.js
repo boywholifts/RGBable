@@ -66,8 +66,8 @@ $("#light-profile-pick").addEventListener("click", (e) => {
 // menu can't replace the lighting.
 function confirmLightProfile(p) {
   const what = p.screen
-    ? "Every device gets the lighting saved in it, and its video goes on the HydroShift screen."
-    : "Every device gets the lighting saved in it.";
+    ? "Every device switches to this profile's lighting now, and its video goes on the HydroShift screen. Your startup lighting doesn't change."
+    : "Every device switches to this profile's lighting now. Your startup lighting doesn't change.";
   openDialog(`Apply ${p.name}?`, el("p", { class: "muted small" }, what), [
     el("button", { class: "btn", onclick: closeDialog }, "Cancel"),
     el("button", { class: "btn primary", onclick: () => { closeDialog(); lightProfileAction("apply_lighting_profile", { name: p.name }, `${p.name} on`); } }, "Apply"),

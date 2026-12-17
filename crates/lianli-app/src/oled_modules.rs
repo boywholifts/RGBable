@@ -31,6 +31,9 @@ pub enum ModuleKind {
     RamLoad,
     GpuPower,
     GpuClock,
+    /// How much of the GPU's video memory is in use, in percent.
+    GpuMem,
+    GpuMemClock,
     /// A picture (`file`), stretched over `w` × `h`.
     Image,
     /// A bar filled by another reading (`source`).
@@ -44,7 +47,12 @@ impl ModuleKind {
     pub fn uses_gpu(self) -> bool {
         matches!(
             self,
-            Self::GpuTemp | Self::GpuLoad | Self::GpuPower | Self::GpuClock
+            Self::GpuTemp
+                | Self::GpuLoad
+                | Self::GpuPower
+                | Self::GpuClock
+                | Self::GpuMem
+                | Self::GpuMemClock
         )
     }
 
@@ -315,6 +323,8 @@ pub struct Readings {
     pub ram_load: Option<u32>,
     pub gpu_power_w: Option<u32>,
     pub gpu_clock_mhz: Option<u32>,
+    pub gpu_mem: Option<u32>,
+    pub gpu_mem_clock_mhz: Option<u32>,
 }
 
 impl Readings {
@@ -334,6 +344,8 @@ impl Readings {
             ModuleKind::GpuClock => self
                 .gpu_clock_mhz
                 .map(|mhz| (format!("{:.2}", f64::from(mhz) / 1000.0), " GHz")),
+            ModuleKind::GpuMem => n(self.gpu_mem, "%"),
+            ModuleKind::GpuMemClock => n(self.gpu_mem_clock_mhz, " MHz"),
             _ => None,
         }
     }
@@ -358,6 +370,8 @@ impl Readings {
             ModuleKind::RamLoad => of(self.ram_load, 100.0),
             ModuleKind::GpuPower => of(self.gpu_power_w, 600.0),
             ModuleKind::GpuClock => of(self.gpu_clock_mhz, 3000.0),
+            ModuleKind::GpuMem => of(self.gpu_mem, 100.0),
+            ModuleKind::GpuMemClock => of(self.gpu_mem_clock_mhz, 16000.0),
             _ => None,
         }
     }
@@ -760,6 +774,8 @@ pub struct GpuReading {
     pub load: Option<u32>,
     pub power_w: Option<u32>,
     pub clock_mhz: Option<u32>,
+    pub mem_percent: Option<u32>,
+    pub mem_clock_mhz: Option<u32>,
 }
 
 /// NVIDIA GPU readings, through the driver's NVML library.
@@ -795,6 +811,12 @@ impl Gpu {
                 load: gpu.utilization_rates().ok().map(|u| u.gpu),
                 power_w: gpu.power_usage().ok().map(|mw| mw / 1000),
                 clock_mhz: gpu.clock_info(Clock::Graphics).ok(),
+                mem_percent: gpu
+                    .memory_info()
+                    .ok()
+                    .filter(|m| m.total > 0)
+                    .map(|m| (m.used * 100 / m.total) as u32),
+                mem_clock_mhz: gpu.clock_info(Clock::Memory).ok(),
             })
             .unwrap_or_default();
         self.last = Some((Instant::now(), reading));

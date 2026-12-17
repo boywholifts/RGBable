@@ -13,13 +13,15 @@ const READOUT_KINDS = {
   ram_load: { name: "RAM load", label: "RAM" },
   gpu_power: { name: "GPU power", label: "GPU POWER" },
   gpu_clock: { name: "GPU clock", label: "GPU CLOCK" },
+  gpu_mem: { name: "GPU memory used", label: "VRAM" },
+  gpu_mem_clock: { name: "GPU memory clock", label: "MEM CLOCK" },
   text: { name: "Text", label: "" },
   bar: { name: "Bar", label: "" },
   image: { name: "Picture", label: "" },
   video: { name: "Animated overlay", label: "" },
 };
 const BOXED = new Set(["bar", "image", "video"]);
-const readoutNumberKinds = new Set(["coolant", "cpu_temp", "pump", "gpu_temp", "gpu_load", "fans", "cpu_load", "ram_load", "gpu_power", "gpu_clock"]);
+const readoutNumberKinds = new Set(["coolant", "cpu_temp", "pump", "gpu_temp", "gpu_load", "fans", "cpu_load", "ram_load", "gpu_power", "gpu_clock", "gpu_mem", "gpu_mem_clock"]);
 const ANCHOR_SHIFT = { center: "translate(-50%, -50%)", top_left: "none", top_center: "translate(-50%, 0)", top_right: "translate(-100%, 0)" };
 const ANCHOR_ALIGN = { center: "center", top_left: "left", top_center: "center", top_right: "right" };
 
@@ -51,11 +53,13 @@ function readoutNumber(kind) {
     case "ram_load": return n(v.ram_load, "%");
     case "gpu_power": return n(v.gpu_power_w, " W");
     case "gpu_clock": return v.gpu_clock_mhz == null ? null : [(v.gpu_clock_mhz / 1000).toFixed(2), " GHz"];
+    case "gpu_mem": return n(v.gpu_mem, "%");
+    case "gpu_mem_clock": return n(v.gpu_mem_clock_mhz, " MHz");
     default: return null;
   }
 }
 
-const BAR_FULL = { coolant: 60, cpu_temp: 100, gpu_temp: 100, pump: 3000, fans: 2500, gpu_load: 100, cpu_load: 100, ram_load: 100, gpu_power: 600, gpu_clock: 3000 };
+const BAR_FULL = { coolant: 60, cpu_temp: 100, gpu_temp: 100, pump: 3000, fans: 2500, gpu_load: 100, cpu_load: 100, ram_load: 100, gpu_power: 600, gpu_clock: 3000, gpu_mem: 100, gpu_mem_clock: 16000 };
 function barFraction(m) {
   const kind = m.source || "cpu_load";
   const number = readoutNumber(kind);

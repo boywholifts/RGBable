@@ -2635,6 +2635,8 @@ impl Engine {
             gpu_load: gpu.load,
             gpu_power_w: gpu.power_w,
             gpu_clock_mhz: gpu.clock_mhz,
+            gpu_mem: gpu.mem_percent,
+            gpu_mem_clock_mhz: gpu.mem_clock_mhz,
             cpu_load: crate::system_load::cpu_load(),
             ram_load: crate::system_load::ram_load(),
             fans_rpm: (!rpms.is_empty()).then(|| rpms.iter().sum::<u32>() / rpms.len() as u32),
@@ -2721,7 +2723,12 @@ impl Engine {
             if let Err(e) = result {
                 warn!("OLED stream stopped: {e:#}; retrying in 5 s");
                 *self.oled_state.write() = "Reconnecting".into();
-                if !modules.is_empty() && started.elapsed() < Duration::from_secs(30) {
+                // a screen that dropped off USB says nothing about the overlay
+                let lost = lianli_devices::winusb::lcd::lost_lcd_handle(&e);
+                if lost {
+                    info!("the screen dropped off USB; opening it again");
+                }
+                if !lost && !modules.is_empty() && started.elapsed() < Duration::from_secs(30) {
                     overlay_failures += 1;
                     if overlay_failures >= 2 {
                         warn!("the screen won't play with the widget overlay; drawing the widgets into the video instead");
