@@ -86,6 +86,8 @@ struct Overview {
     startup_profile_when_locked: bool,
     startup_dark: bool,
     startup_saved: Option<engine::StartupSaved>,
+    startup_pending: bool,
+    power_on_style: Option<openrgb::PowerOnStyle>,
     all_off: bool,
     /// LCD fan screens connected right now; the Fan screens page shows only when there are some.
     fan_screens: usize,
@@ -304,6 +306,8 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         startup_profile_when_locked: config.startup_profile_when_locked,
         startup_dark: config.startup_dark,
         startup_saved: config.startup_saved.clone(),
+        startup_pending: config.startup_pending,
+        power_on_style: config.power_on_style,
         all_off: config.all_off,
         fan_screens: state.engine.fan_screens.count(),
         fan_profile_restorable: config.fan_profile_restorable(),
@@ -1350,10 +1354,12 @@ fn save_lighting_profile(
         }
         c.lighting_profile = Some(name.clone());
     });
-    // the startup profile changed, so the devices need it again
-    if state.engine.config().startup_profile.as_deref() == Some(name.as_str()) {
-        save_startup_lighting(&state);
-    }
+    // the startup profile changed: the devices need it again, once the user saves
+    state.engine.update_config(|c| {
+        if c.startup_profile.as_deref() == Some(name.as_str()) {
+            c.startup_pending = true;
+        }
+    });
     Ok(())
 }
 
@@ -1408,17 +1414,17 @@ fn set_startup_profile(
     dark: bool,
     when_locked: bool,
 ) {
-    let changed = state.engine.update_config(|c| {
+    // only remembered here; Save to devices writes it to them
+    state.engine.update_config(|c| {
         let before = (c.startup_dark, c.startup_profile.clone());
         c.startup_dark = dark;
         c.startup_profile =
             name.filter(|n| !dark && c.lighting_profiles.iter().any(|p| &p.name == n));
         c.startup_profile_when_locked = when_locked;
-        before != (c.startup_dark, c.startup_profile.clone())
+        if before != (c.startup_dark, c.startup_profile.clone()) {
+            c.startup_pending = true;
+        }
     });
-    if changed {
-        save_startup_lighting(&state);
-    }
 }
 
 #[tauri::command]
@@ -1429,6 +1435,7 @@ fn resave_startup_lighting(state: State<'_, AppState>) {
 /// Saves the startup lighting to the devices in the background: they show it for a few
 /// seconds, then go back.
 fn save_startup_lighting(state: &State<'_, AppState>) {
+    state.engine.update_config(|c| c.startup_pending = false);
     let (engine, openrgb) = (state.engine.clone(), state.openrgb.clone());
     std::thread::spawn(move || standby::save(&engine, &openrgb));
 }
@@ -1438,7 +1445,11 @@ fn save_power_on_lighting(
     state: State<'_, AppState>,
     style: openrgb::PowerOnStyle,
 ) -> lights::PowerOnSaved {
-    lights::save_power_on_lighting(&state.engine, &state.openrgb, style)
+    let saved = lights::save_power_on_lighting(&state.engine, &state.openrgb, style);
+    state
+        .engine
+        .update_config(|c| c.power_on_style = Some(style));
+    saved
 }
 
 #[tauri::command(async)]

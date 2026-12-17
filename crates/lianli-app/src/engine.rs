@@ -158,6 +158,13 @@ pub struct Config {
     /// How the last save of the startup lighting to the devices went.
     #[serde(default)]
     pub startup_saved: Option<StartupSaved>,
+    /// The startup lighting changed (a new pick, or its profile edited) and hasn't been
+    /// saved to the devices since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub startup_pending: bool,
+    /// What the other devices were last told to show at power-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_on_style: Option<crate::openrgb::PowerOnStyle>,
     /// Shows the startup profile while the PC is locked too, not only while it's off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub startup_profile_when_locked: bool,

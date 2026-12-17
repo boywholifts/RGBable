@@ -452,13 +452,9 @@
         <div class="toggle-row sub-setting">
           <div>
             <div>Before you sign in</div>
-            <div class="muted small">Nothing, or a profile. It's saved to your Lian Li fans and Strimers as soon as you pick it or change the profile: <b>they show it for a few seconds while it saves, then go back to your lighting</b>. Shutdown no longer waits for anything. Your own lighting comes back once you've signed in.</div>
+            <div class="muted small">Nothing, or a profile, shown by your Lian Li fans and Strimers. Press Save to devices to write it to them: <b>they show it for a few seconds while it saves, then go back to your lighting</b>. Your own lighting comes back once you've signed in.</div>
           </div>
           <select id="startup-profile"></select>
-        </div>
-        <div class="row startup-saved-row">
-          <button class="btn" id="startup-resave" hidden>Save to devices again</button>
-          <span class="muted small" id="startup-saved"></span>
         </div>
         <label class="check startup-locked"><input type="checkbox" id="startup-locked" /> Also show it while the PC is locked</label>
         <div class="sub-setting">
@@ -470,8 +466,13 @@
               <button data-mode="breathing">Breathing</button>
               <button data-mode="off">Off</button>
             </div>
-            <button class="btn primary" id="power-on-save">Save to devices</button>
           </div>
+        </div>
+        <div class="sub-setting startup-save">
+          <div class="row">
+            <button class="btn" id="startup-save">Save to devices</button>
+          </div>
+          <p class="muted small" id="startup-saved"></p>
           <p class="muted small" id="power-on-result"></p>
         </div>
       </div>

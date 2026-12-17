@@ -385,68 +385,138 @@ $("#lock-loops").addEventListener("change", (e) => invoke("set_lock_loops", { en
 
 // ------------------------------------------------------------- startup and power-on
 
+/// What's saved now, from the last overview; the selections on the page are compared with it.
+let startupSaved = { pick: "", style: "plain", pending: false };
+
 function renderStartupProfile(o) {
   const select = $("#startup-profile");
   const names = (o.lighting_profiles || []).map((p) => p.name);
   const s = o.startup_saved;
+  const at = s && new Date(s.at_ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   $("#startup-saved").textContent = !s
     ? ""
     : s.missed.length
-      ? `Saved ${s.what} on ${s.saved} of ${s.total} devices at ${new Date(s.at_ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}; ${s.missed.join(", ")} didn't take it.`
-      : `Saved ${s.what} on all ${s.total} devices at ${new Date(s.at_ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+      ? `Saved ${s.what} on ${s.saved} of ${s.total} devices at ${at}; ${s.missed.join(", ")} didn't take it.`
+      : `Saved ${s.what} on all ${s.total} devices at ${at}.`;
   $("#startup-saved").className = "muted small" + (s && s.missed.length ? " warn-text" : "");
-  $("#startup-resave").hidden = !(o.startup_profile || o.startup_dark);
-  const key = JSON.stringify([names, o.startup_profile, o.startup_dark, o.startup_profile_when_locked]);
-  if (select.dataset.key === key) return;
-  select.dataset.key = key;
-  select.replaceChildren(
-    el("option", { value: "" }, "None: keep my lighting"),
-    el("option", { value: DARK_AT_STARTUP }, "Dark until I sign in"),
-    ...names.map((n) => el("option", { value: n }, `Profile: ${n}`)),
-  );
-  select.value = o.startup_dark ? DARK_AT_STARTUP : o.startup_profile || "";
-  $("#startup-locked").checked = !!o.startup_profile_when_locked;
+  const pick = o.startup_dark ? DARK_AT_STARTUP : o.startup_profile || "";
+  const before = startupSaved;
+  startupSaved = { pick, style: o.power_on_style || "plain", pending: !!o.startup_pending };
+  const key = JSON.stringify([names, pick, o.startup_profile_when_locked, startupSaved.style]);
+  if (select.dataset.key !== key) {
+    select.dataset.key = key;
+    // a pick the user hasn't saved yet stays picked when the overview refreshes
+    const shown = select.options.length && select.value !== before.pick ? select.value : pick;
+    select.replaceChildren(
+      el("option", { value: "" }, "None: keep my lighting"),
+      el("option", { value: DARK_AT_STARTUP }, "Dark until I sign in"),
+      ...names.map((n) => el("option", { value: n }, `Profile: ${n}`)),
+    );
+    select.value = [...select.options].some((x) => x.value === shown) ? shown : pick;
+    $("#startup-locked").checked = !!o.startup_profile_when_locked;
+    if (powerOnMode === before.style) setPowerOnMode(startupSaved.style);
+  }
   $(".startup-locked").hidden = !select.value;
+  markStartupChanges();
 }
 
 const DARK_AT_STARTUP = "__dark__";
 
-function saveStartupProfile(note) {
-  const value = $("#startup-profile").value;
-  const dark = value === DARK_AT_STARTUP;
-  $(".startup-locked").hidden = !value;
-  return call("set_startup_profile", { name: dark ? null : value || null, dark, whenLocked: $("#startup-locked").checked }, note);
+/// True when something on the card differs from what the devices have.
+function startupChanged() {
+  return $("#startup-profile").value !== startupSaved.pick || powerOnMode !== startupSaved.style || startupSaved.pending;
 }
 
-$("#startup-profile").addEventListener("change", (e) =>
-  saveStartupProfile(e.target.value === DARK_AT_STARTUP ? "Dark until you sign in: saving it to your devices, they'll show it for a few seconds" : e.target.value ? `Saving ${e.target.value} to your devices: they'll show it for a few seconds` : "No startup lighting"));
-$("#startup-locked").addEventListener("change", (e) =>
-  saveStartupProfile(e.target.checked ? "Shown while locked too" : "Only shown while the PC is off"));
+function markStartupChanges() {
+  const changed = startupChanged();
+  $("#startup-save").classList.toggle("primary", changed);
+}
 
-$("#startup-resave").addEventListener("click", () =>
-  call("resave_startup_lighting", {}, "Saving the startup lighting again: your devices will show it for a few seconds"));
+$("#startup-profile").addEventListener("change", (e) => {
+  $(".startup-locked").hidden = !e.target.value;
+  markStartupChanges();
+});
+// only decides when it shows, so it applies straight away and needs no save
+$("#startup-locked").addEventListener("change", (e) => {
+  const dark = startupSaved.pick === DARK_AT_STARTUP;
+  call(
+    "set_startup_profile",
+    { name: dark ? null : startupSaved.pick || null, dark, whenLocked: e.target.checked },
+    e.target.checked ? "Shown while locked too" : "Only shown while the PC is off",
+  );
+});
 
 let powerOnMode = "plain";
+function setPowerOnMode(mode) {
+  powerOnMode = mode;
+  document.querySelectorAll("#power-on-mode button").forEach((x) => x.classList.toggle("on", x.dataset.mode === mode));
+}
 document.querySelectorAll("#power-on-mode button").forEach((b) =>
   b.addEventListener("click", () => {
-    powerOnMode = b.dataset.mode;
-    document.querySelectorAll("#power-on-mode button").forEach((x) => x.classList.toggle("on", x === b));
+    setPowerOnMode(b.dataset.mode);
+    markStartupChanges();
   }));
 
-$("#power-on-save").addEventListener("click", async () => {
-  const button = $("#power-on-save");
+/// Writes the startup pick and the power-on look to the devices. With nothing changed it
+/// saves both again.
+async function saveStartupToDevices() {
+  const button = $("#startup-save");
+  const value = $("#startup-profile").value;
+  const dark = value === DARK_AT_STARTUP;
   button.disabled = true;
   $("#power-on-result").textContent = "Saving…";
   try {
-    const r = await call("save_power_on_lighting", { style: powerOnMode });
-    if (!r) return;
+    await invoke("set_startup_profile", { name: dark ? null : value || null, dark, whenLocked: $("#startup-locked").checked });
+    await invoke("resave_startup_lighting");
+    if (value) toast("Saving the startup lighting: your Lian Li devices will show it for a few seconds");
+    const r = await invoke("save_power_on_lighting", { style: powerOnMode });
     const parts = [];
-    if (r.saved.length) parts.push(`Saved on ${r.saved.join(", ")}.`);
+    if (r.saved.length) parts.push(`Power-on look saved on ${r.saved.join(", ")}.`);
     if (r.unsupported.length)
       parts.push(`RGBable can't save to ${r.unsupported.join(", ")}: they keep whatever they last stored themselves (for example, lighting saved with their maker's app).`);
     if (r.failed.length) parts.push(`Couldn't save on ${r.failed.join(", ")}; see the log.`);
-    $("#power-on-result").textContent = parts.join(" ") || "No OpenRGB devices are connected.";
+    $("#power-on-result").textContent = parts.join(" ");
+    startupSaved = { pick: value, style: powerOnMode, pending: false };
+    markStartupChanges();
+    refresh();
+  } catch (err) {
+    $("#power-on-result").textContent = "";
+    toast(String(err), true);
   } finally {
     button.disabled = false;
   }
-});
+}
+$("#startup-save").addEventListener("click", saveStartupToDevices);
+
+/// Leaving Settings with unsaved changes asks first.
+document.addEventListener(
+  "click",
+  (e) => {
+    const nav = e.target.closest(".nav");
+    if (!nav || nav.dataset.page === "settings" || !$("#page-settings").classList.contains("active") || !startupChanged()) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    const go = () => {
+      closeDialog();
+      showPage(nav.dataset.page);
+    };
+    const discard = () => {
+      // put the page back to what's saved
+      $("#startup-profile").value = startupSaved.pick;
+      $(".startup-locked").hidden = !startupSaved.pick;
+      setPowerOnMode(startupSaved.style);
+      markStartupChanges();
+      go();
+    };
+    openDialog(
+      "Save the startup lighting?",
+      el("p", { class: "muted small" }, "You changed what your lights do when the PC starts, but it isn't saved to your devices yet."),
+      [
+        el("button", { class: "btn", onclick: discard }, "Discard"),
+        el("button", { class: "btn primary", onclick: () => { go(); saveStartupToDevices(); } }, "Save to devices"),
+      ],
+    );
+  },
+  true,
+);
+
