@@ -12,8 +12,7 @@ use tracing::debug;
 
 // Wireless fans can revert to hardware-default speed if PWM traffic goes quiet.
 // Keep sending steady-state targets periodically even when the reported PWM
-// already matches the requested value.
-const PWM_KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+// already matches the requested value. How often is a test switch (see tuning).
 
 fn pwm_last_sent() -> &'static Mutex<HashMap<[u8; 6], Instant>> {
     static LAST_SENT: OnceLock<Mutex<HashMap<[u8; 6], Instant>>> = OnceLock::new();
@@ -58,8 +57,12 @@ impl WirelessController {
         let force_keepalive = pwm_last_sent()
             .lock()
             .get(mac)
-            .is_none_or(|t| now.duration_since(*t) >= PWM_KEEPALIVE_INTERVAL);
+            .is_none_or(|t| now.duration_since(*t) >= super::tuning::tuning().pwm_keepalive());
         if !needs_send && !force_keepalive {
+            return Ok(());
+        }
+        // a keepalive can wait out an upload; a real change still goes
+        if !needs_send && super::tuning::holding_for_upload() {
             return Ok(());
         }
 

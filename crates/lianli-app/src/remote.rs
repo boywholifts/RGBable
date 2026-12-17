@@ -329,6 +329,9 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
     commands! { app, cmd, args;
         overview [state] {} res;
         diagnostics [state] {} val;
+        radio_tests [] {} val;
+        set_radio_tests [] { pwm_keepalive_ms: Option<u64>, poll_ms: Option<u64>, hold: Option<bool> } val;
+        radio_recording [] { start: bool } val;
         set_across [state] { id: String, across: bool } res;
         set_reverse [state] { id: String, reverse: bool } res;
         set_off [state] { id: String, off: bool } res;

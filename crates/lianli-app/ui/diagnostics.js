@@ -110,6 +110,46 @@ function renderDiagnostics(data) {
   $("#diag-nearby").replaceChildren(...data.nearby.map((n) => el("li", {}, `${n.mac} · channel ${n.channel} · heard ${ago(n.heard_ms)}`)));
 }
 
+function renderTests(t) {
+  $("#test-pwm").value = String(t.pwm_keepalive_ms);
+  $("#test-poll").value = String(t.poll_ms);
+  $("#test-hold").checked = t.hold;
+  $("#rec-toggle").textContent = t.recording ? "Stop recording" : "Start recording";
+  $("#rec-status").textContent = t.recording
+    ? `Recording for ${uptime(t.recorded_s || 0)}: ${t.events.toLocaleString()} events so far.`
+    : t.events
+      ? `Last recording: ${t.events.toLocaleString()} events.`
+      : "Records every frame and reply, then sorts the receiver's replies by what went out just before each.";
+  const rows = t.breakdown.filter((r) => r.replies);
+  $("#rec-table").hidden = !rows.length;
+  $("#rec-rows").replaceChildren(
+    ...rows.map((r) =>
+      el("tr", {}, [
+        el("td", {}, r.condition),
+        el("td", {}, r.replies.toLocaleString()),
+        el("td", {}, r.broken.toLocaleString()),
+        el("td", { class: r.broken / r.replies > 0.05 ? "bad" : r.broken ? "warn" : "ok" }, `${((r.broken / r.replies) * 100).toFixed(1)}%`),
+      ]),
+    ),
+  );
+}
+
+async function setTest(args) {
+  try {
+    renderTests(await invoke("set_radio_tests", args));
+  } catch {}
+}
+
+$("#test-pwm").addEventListener("change", (e) => setTest({ pwmKeepaliveMs: Number(e.target.value) }));
+$("#test-poll").addEventListener("change", (e) => setTest({ pollMs: Number(e.target.value) }));
+$("#test-hold").addEventListener("change", (e) => setTest({ hold: e.target.checked }));
+$("#rec-toggle").addEventListener("click", async () => {
+  try {
+    const now = await invoke("radio_tests");
+    renderTests(await invoke("radio_recording", { start: !now.recording }));
+  } catch {}
+});
+
 async function refreshDiagnostics() {
   let data;
   try {
@@ -129,6 +169,7 @@ async function refreshDiagnostics() {
   diag.last = r;
   renderDiagnostics(data);
   drawReplies($("#diag-replies"));
+  invoke("radio_tests").then(renderTests, () => ($("#diag-tests").hidden = true));
 }
 
 document.addEventListener("page-changed", (e) => {

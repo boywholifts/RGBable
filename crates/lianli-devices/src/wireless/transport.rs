@@ -35,6 +35,7 @@ impl RfPacer {
             std::thread::sleep(gap);
         }
         let result = send();
+        super::tuning::record(super::tuning::RadioEvent::Sent(opcode));
         self.0.set(Some(SentFrame {
             target,
             opcode,

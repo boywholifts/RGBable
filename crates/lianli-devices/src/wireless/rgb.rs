@@ -304,6 +304,7 @@ impl WirelessController {
             effect_index = ?upload.effect_index,
             "Uploading wireless RGB loop"
         );
+        let _uploading = super::tuning::UploadGuard::start();
         self.tx_recover(|handle| {
             ensure!(
                 *self.picture_target.lock() != Some(*mac),

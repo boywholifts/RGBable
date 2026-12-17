@@ -117,6 +117,91 @@ fn diagnostics(state: State<'_, AppState>) -> DiagnosticsView {
     }
 }
 
+use lianli_devices::wireless::tuning;
+
+#[derive(Serialize)]
+struct RadioTests {
+    pwm_keepalive_ms: u64,
+    poll_ms: u64,
+    hold: bool,
+    recording: bool,
+    recorded_s: Option<u64>,
+    events: usize,
+    breakdown: Vec<RadioRow>,
+}
+
+#[derive(Serialize)]
+struct RadioRow {
+    condition: &'static str,
+    replies: u32,
+    broken: u32,
+}
+
+/// The wireless test switches and the radio recording's results, for the Diagnostics
+/// page. None of it is saved: a restart puts every switch back.
+#[tauri::command]
+fn radio_tests() -> RadioTests {
+    let t = tuning::tuning();
+    let (recording, recorded, events) = tuning::recording();
+    RadioTests {
+        pwm_keepalive_ms: t.pwm_keepalive().as_millis() as u64,
+        poll_ms: t.poll().as_millis() as u64,
+        hold: t.hold_during_uploads(),
+        recording,
+        recorded_s: recorded.map(|d| d.as_secs()),
+        events,
+        breakdown: tuning::breakdown()
+            .into_iter()
+            .map(|r| RadioRow {
+                condition: r.condition,
+                replies: r.replies,
+                broken: r.broken,
+            })
+            .collect(),
+    }
+}
+
+#[tauri::command]
+fn set_radio_tests(
+    pwm_keepalive_ms: Option<u64>,
+    poll_ms: Option<u64>,
+    hold: Option<bool>,
+) -> RadioTests {
+    let t = tuning::tuning();
+    if let Some(ms) = pwm_keepalive_ms {
+        t.set_pwm_keepalive(std::time::Duration::from_millis(ms));
+        info!(
+            "Test: fan speed sent every {} ms",
+            t.pwm_keepalive().as_millis()
+        );
+    }
+    if let Some(ms) = poll_ms {
+        t.set_poll(std::time::Duration::from_millis(ms));
+        info!("Test: receiver asked every {} ms", t.poll().as_millis());
+    }
+    if let Some(hold) = hold {
+        t.set_hold_during_uploads(hold);
+        info!(
+            "Test: holding traffic during uploads {}",
+            if hold { "on" } else { "off" }
+        );
+    }
+    radio_tests()
+}
+
+#[tauri::command]
+fn radio_recording(start: bool) -> RadioTests {
+    if start {
+        tuning::start_recording();
+        info!("Radio recording started");
+    } else {
+        tuning::stop_recording();
+        let rows = tuning::breakdown();
+        info!("Radio recording stopped: {rows:?}");
+    }
+    radio_tests()
+}
+
 /// Shows the log file in Explorer.
 #[tauri::command]
 fn show_log() -> Result<(), String> {
@@ -2002,6 +2087,9 @@ fn main() {
             overview,
             diagnostics,
             show_log,
+            radio_tests,
+            set_radio_tests,
+            radio_recording,
             set_color,
             set_all,
             rename,

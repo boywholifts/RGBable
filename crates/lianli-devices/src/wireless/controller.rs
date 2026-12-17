@@ -489,6 +489,10 @@ impl WirelessController {
             const MAX_RESETS: u32 = 3;
             const RECEIVER_RECHECK: Duration = Duration::from_secs(3);
             while !stop_flag.load(Ordering::SeqCst) {
+                if super::tuning::holding_for_upload() {
+                    wait_for_poll(&stop_flag, Duration::from_millis(20));
+                    continue;
+                }
                 if let Err(err) = poll_and_discover(
                     &rx,
                     &discovered_devices,
@@ -502,6 +506,7 @@ impl WirelessController {
                         break;
                     }
                     link.lock().failed(format!("{err:#}"));
+                    super::tuning::record(super::tuning::RadioEvent::Reply { ok: false });
                     consecutive_errors += 1;
                     consecutive_successes = 0;
                     if consecutive_errors == 1 {
@@ -541,7 +546,7 @@ impl WirelessController {
                             }
                         }
                         drop(handle);
-                        wait_for_poll(&stop_flag, Duration::from_millis(500));
+                        wait_for_poll(&stop_flag, super::tuning::tuning().poll());
                         consecutive_errors = 0;
                         continue;
                     }
@@ -556,6 +561,7 @@ impl WirelessController {
                     continue;
                 }
                 link.lock().answered();
+                super::tuning::record(super::tuning::RadioEvent::Reply { ok: true });
                 if waiting_for_receiver {
                     info!("wireless receiver answering again, resuming");
                     waiting_for_receiver = false;
@@ -573,7 +579,7 @@ impl WirelessController {
                     last_retarget = Instant::now();
                     retarget_ctrl.retarget_mischannelled_devices();
                 }
-                wait_for_poll(&stop_flag, Duration::from_millis(500));
+                wait_for_poll(&stop_flag, super::tuning::tuning().poll());
             }
             rx_running.store(false, Ordering::Release);
         }).context("spawning wireless discovery thread")?);

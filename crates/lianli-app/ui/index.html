@@ -365,6 +365,27 @@
           <tbody id="diag-devices"></tbody>
         </table>
       </div>
+      <div class="card diag-card" id="diag-tests">
+        <div class="card-title">Tests</div>
+        <p class="muted small">Switches for trying changes to the wireless traffic. None of them are saved: restarting RGBable puts them all back.</p>
+        <div class="diag-test-grid">
+          <label class="setting">Send unchanged fan speed every
+            <select id="test-pwm"><option value="1000">1 s (default)</option><option value="2000">2 s</option><option value="5000">5 s</option><option value="10000">10 s</option><option value="30000">30 s</option></select>
+          </label>
+          <label class="setting">Ask the receiver every
+            <select id="test-poll"><option value="250">0.25 s</option><option value="500">0.5 s (default)</option><option value="1000">1 s</option><option value="2000">2 s</option></select>
+          </label>
+          <label class="setting check"><input type="checkbox" id="test-hold" /> Hold fan speed and questions while an effect uploads</label>
+        </div>
+        <div class="section-head" style="margin-top:14px">
+          <div><div class="card-title">Radio recording</div><div class="muted small" id="rec-status">Records every frame and reply, then sorts the receiver's replies by what went out just before each.</div></div>
+          <button class="btn" id="rec-toggle">Start recording</button>
+        </div>
+        <table class="diag-table" id="rec-table" hidden>
+          <thead><tr><th>Just before the reply</th><th>Replies</th><th>Broken</th><th>Broken share</th></tr></thead>
+          <tbody id="rec-rows"></tbody>
+        </table>
+      </div>
       <div class="card diag-card" id="diag-nearby-card" hidden>
         <div class="card-title">Nearby devices on another receiver</div>
         <p class="muted small">The receiver hears these but they belong to someone else's receiver, such as another PC in the room.</p>
