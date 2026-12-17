@@ -667,6 +667,8 @@ struct Controller {
     confirmed: AtomicBool,
     /// How far that confirmed lighting was cut down (0 is full size).
     landed_level: std::sync::atomic::AtomicU8,
+    /// Frames in the full-size version of what it was last given (0 until one is drawn).
+    full_frames: std::sync::atomic::AtomicUsize,
 }
 
 /// A device's start time and chain settings, as prepared uploads use them.
@@ -1595,6 +1597,7 @@ impl Engine {
                 saving: AtomicBool::new(false),
                 confirmed: AtomicBool::new(false),
                 landed_level: std::sync::atomic::AtomicU8::new(0),
+                full_frames: std::sync::atomic::AtomicUsize::new(0),
                 diag: Default::default(),
             }));
         }
@@ -1620,6 +1623,7 @@ impl Engine {
                 saving: AtomicBool::new(false),
                 confirmed: AtomicBool::new(false),
                 landed_level: std::sync::atomic::AtomicU8::new(0),
+                full_frames: std::sync::atomic::AtomicUsize::new(0),
                 diag: Default::default(),
             }));
         }
@@ -1646,6 +1650,7 @@ impl Engine {
                 saving: AtomicBool::new(false),
                 confirmed: AtomicBool::new(false),
                 landed_level: std::sync::atomic::AtomicU8::new(0),
+                full_frames: std::sync::atomic::AtomicUsize::new(0),
                 diag: Default::default(),
             }));
         }
@@ -2238,6 +2243,9 @@ impl Engine {
         // device that needed a smaller version starts there next time instead of failing
         // first (the full one is still tried again later, as for any shrunk effect).
         let mut fits_at: BTreeMap<([u8; 6], u64), u8> = BTreeMap::new();
+        // devices whose next upload is a retry of the full effect, so it doesn't start from
+        // the smaller size remembered in fits_at (which used to undo every retry)
+        let mut retrying_full: std::collections::BTreeSet<[u8; 6]> = Default::default();
         let lighting_key = |ctl: &Controller| {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2409,14 +2417,12 @@ impl Engine {
                             shrink.remove(&mac);
                             shrunk_at.remove(&mac);
                             unsaved = Some(Instant::now());
-                            if let Some(level) =
-                                fits_at.get(&(mac, lighting_key(ctl))).map(|&level| {
-                                    if ctl.saving.load(Ordering::Acquire) {
-                                        level.min(STORE_LEVEL)
-                                    } else {
-                                        level
-                                    }
-                                })
+                            // a save, or a retry of the full effect, starts at full size
+                            let full_first =
+                                ctl.saving.load(Ordering::Acquire) || retrying_full.remove(&mac);
+                            if let Some(&level) = fits_at
+                                .get(&(mac, lighting_key(ctl)))
+                                .filter(|_| !full_first)
                             {
                                 info!("{}: starting at level {level}, where this lighting fit last time", ctl.id);
                                 shrink.insert(mac, level);
@@ -2529,6 +2535,7 @@ impl Engine {
                         shrunk_at.remove(mac);
                         full_retries.insert(*mac, tries + 1);
                         info!("{}: trying its full effect again", ctl.id);
+                        retrying_full.insert(*mac);
                         ctl.dirty.store(true, Ordering::Release);
                         continue;
                     }
@@ -2646,6 +2653,7 @@ impl Engine {
                 Ordering::Release,
             );
             *ctl.preview.lock() = Some(Layout::of(view, &ctl.id));
+            ctl.full_frames.store(0, Ordering::Release);
             ctl.saving.store(true, Ordering::Release);
             ctl.confirmed.store(false, Ordering::Release);
             ctl.settled.store(false, Ordering::Release);
@@ -2673,10 +2681,14 @@ impl Engine {
         while Instant::now() < deadline && !targets.iter().all(|c| done(c)) {
             thread::sleep(Duration::from_millis(100));
         }
+        // fewer shades is fine to store, fewer frames (choppy) or a still frame isn't
         let landed = |c: &Controller| {
+            let full = c.full_frames.load(Ordering::Acquire);
             done(c)
                 && c.confirmed.load(Ordering::Acquire)
                 && c.landed_level.load(Ordering::Acquire) <= STORE_LEVEL
+                && full > 0
+                && c.diag.lock().frames >= full
         };
         let (ok, missed): (Vec<_>, Vec<_>) = targets.iter().partition(|c| landed(c));
         (
@@ -3756,6 +3768,10 @@ fn prepare_lighting(
         diag.bytes = bytes;
         diag.frame_ms = frames.timing.interval_hundredths / 160;
         diag.shrink = shrink;
+    }
+    if shrink == 0 {
+        ctl.full_frames
+            .store(frames.frames.len(), Ordering::Release);
     }
     let frames = frames.on_clock(delay_ms, master_clock(wireless));
     let mut frames = frames;
