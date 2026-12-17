@@ -60,6 +60,20 @@ pub struct OrgbDevice {
     pub keys: Option<KeyLayout>,
 }
 
+/// The modes that can show `style`, in order, with the color each is given.
+fn power_on_tries(color: [u8; 3], style: PowerOnStyle) -> Vec<(&'static [&'static str], [u8; 3])> {
+    const PLAIN: &[&str] = &["static", "fixed", "solid"];
+    match style {
+        PowerOnStyle::Plain => vec![(PLAIN, color)],
+        PowerOnStyle::Breathing => vec![(&["breathing", "breathe", "pulse"], color)],
+        // the device's own off mode when it has one, else plain black
+        PowerOnStyle::Off => vec![
+            (&["off", "disable", "disabled"], [0, 0, 0]),
+            (PLAIN, [0, 0, 0]),
+        ],
+    }
+}
+
 /// How power-on lighting looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -622,22 +636,27 @@ impl OpenRgb {
     /// remember a mode like that. Leaves the device in that mode: put it back in direct
     /// mode afterwards.
     pub fn save_power_on(&self, index: u32, color: [u8; 3], style: PowerOnStyle) -> Result<bool> {
-        const PLAIN: &[&str] = &["static", "fixed", "solid"];
-        let tries: Vec<(&[&str], [u8; 3])> = match style {
-            PowerOnStyle::Plain => vec![(PLAIN, color)],
-            PowerOnStyle::Breathing => vec![(&["breathing", "breathe", "pulse"], color)],
-            // the device's own off mode when it has one, else plain black
-            PowerOnStyle::Off => vec![
-                (&["off", "disable", "disabled"], [0, 0, 0]),
-                (PLAIN, [0, 0, 0]),
-            ],
-        };
-        for (names, color) in tries {
+        for (names, color) in power_on_tries(color, style) {
             if self.save_power_on_as(index, color, names)? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Whether the device can keep `style` in its own memory at all.
+    pub fn can_save_power_on(&self, index: u32, style: PowerOnStyle) -> bool {
+        let devices = self.devices.read();
+        let Some(device) = devices.iter().find(|d| d.index == index) else {
+            return false;
+        };
+        power_on_tries([255, 255, 255], style)
+            .iter()
+            .any(|(names, color)| {
+                device.mode_settings.iter().any(|m| {
+                    names.contains(&m.name.to_lowercase().as_str()) && m.showing(*color).is_some()
+                })
+            })
     }
 
     /// Stores the first of the modes named `names` the device can remember; false when it

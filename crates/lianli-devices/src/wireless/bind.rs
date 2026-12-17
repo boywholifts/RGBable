@@ -301,13 +301,20 @@ impl WirelessController {
     /// Stores the receivers' current state, lighting included, so they come back with it
     /// after a full power-off.
     pub fn save_rf_config(&self) -> Result<()> {
+        self.save_rf_config_to(None)
+    }
+
+    /// Tells one device (or, with `None`, every device) to store the lighting it's showing
+    /// now for power-on. Addressed like every other per-device command; L-Connect itself
+    /// only ever sends it to all of them.
+    pub fn save_rf_config_to(&self, device: Option<[u8; 6]>) -> Result<()> {
         let master_mac = *self.master_mac.lock();
         let master_ch = *self.master_channel.lock();
 
         let mut rf_data = vec![0u8; RF_DATA_SIZE];
         rf_data[0] = RF_SELECT;
         rf_data[1] = 0x15; // SaveConfig
-        rf_data[2..8].copy_from_slice(&[0xFF; 6]);
+        rf_data[2..8].copy_from_slice(&device.unwrap_or([0xFF; 6]));
         rf_data[8..14].copy_from_slice(&master_mac);
         rf_data[14] = 0xFF;
 

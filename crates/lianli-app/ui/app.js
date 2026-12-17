@@ -386,7 +386,10 @@ $("#lock-loops").addEventListener("change", (e) => invoke("set_lock_loops", { en
 // ------------------------------------------------------------- startup and power-on
 
 /// What's saved now, from the last overview; the selections on the page are compared with it.
-let startupSaved = { pick: "", style: "plain", pending: false };
+let startupSaved = { pick: "", style: "plain" };
+/// What a press of Save to devices would write: the devices that don't hold it yet.
+let startupPlan = { lian_li: [], other: [] };
+let startupSaving = false;
 
 function renderStartupProfile(o) {
   const select = $("#startup-profile");
@@ -396,12 +399,13 @@ function renderStartupProfile(o) {
   $("#startup-saved").textContent = !s
     ? ""
     : s.missed.length
-      ? `Saved ${s.what} on ${s.saved} of ${s.total} devices at ${at}; ${s.missed.join(", ")} didn't take it.`
-      : `Saved ${s.what} on all ${s.total} devices at ${at}.`;
+      ? `${cap(s.what)} is on ${s.saved} of ${s.total} devices (last save ${at}); ${s.missed.join(", ")} didn't take it.`
+      : `${cap(s.what)} is on all ${s.total} devices (last save ${at}).`;
   $("#startup-saved").className = "muted small" + (s && s.missed.length ? " warn-text" : "");
   const pick = o.startup_dark ? DARK_AT_STARTUP : o.startup_profile || "";
   const before = startupSaved;
-  startupSaved = { pick, style: o.power_on_style || "plain", pending: !!o.startup_pending };
+  startupSaved = { pick, style: o.power_on_style || "plain" };
+  startupSaving = !!o.startup_saving;
   const key = JSON.stringify([names, pick, o.startup_profile_when_locked, startupSaved.style]);
   if (select.dataset.key !== key) {
     select.dataset.key = key;
@@ -417,24 +421,57 @@ function renderStartupProfile(o) {
     if (powerOnMode === before.style) setPowerOnMode(startupSaved.style);
   }
   $(".startup-locked").hidden = !select.value;
-  markStartupChanges();
+  // only worked out while the card can be seen
+  if ($("#page-settings").classList.contains("active")) planStartupSave();
+  else markStartupChanges();
 }
 
+const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const DARK_AT_STARTUP = "__dark__";
 
-/// True when something on the card differs from what the devices have.
+function startupPick() {
+  const value = $("#startup-profile").value;
+  const dark = value === DARK_AT_STARTUP;
+  return { value, name: dark ? null : value || null, dark };
+}
+
+/// The pick or the power-on look on the page differs from what's saved.
 function startupChanged() {
-  return $("#startup-profile").value !== startupSaved.pick || powerOnMode !== startupSaved.style || startupSaved.pending;
+  return $("#startup-profile").value !== startupSaved.pick || powerOnMode !== startupSaved.style;
+}
+
+/// Asks which devices a save would write to, for the selections on the page.
+let planAsked = 0;
+async function planStartupSave() {
+  const asked = ++planAsked;
+  const { name, dark } = startupPick();
+  try {
+    const plan = await invoke("startup_save_plan", { name, dark, style: powerOnMode });
+    if (asked === planAsked) startupPlan = plan;
+  } catch {
+    startupPlan = { lian_li: [], other: [] };
+  }
+  if (asked === planAsked) markStartupChanges();
 }
 
 function markStartupChanges() {
-  const changed = startupChanged();
-  $("#startup-save").classList.toggle("primary", changed);
+  const button = $("#startup-save");
+  const devices = startupPlan.lian_li.length + startupPlan.other.length;
+  const needed = startupChanged() || devices > 0;
+  button.classList.toggle("primary", needed && !startupSaving);
+  button.disabled = !needed || startupSaving;
+  button.textContent = startupSaving ? "Saving…" : devices ? `Save to devices (${devices})` : "Save to devices";
+  button.title = devices
+    ? `Will save to: ${[...startupPlan.lian_li, ...startupPlan.other].join(", ")}`
+    : needed
+      ? "Saves your choice; no device needs anything new"
+      : "Every device already has this";
 }
 
 $("#startup-profile").addEventListener("change", (e) => {
   $(".startup-locked").hidden = !e.target.value;
   markStartupChanges();
+  planStartupSave();
 });
 // only decides when it shows, so it applies straight away and needs no save
 $("#startup-locked").addEventListener("change", (e) => {
@@ -455,35 +492,36 @@ document.querySelectorAll("#power-on-mode button").forEach((b) =>
   b.addEventListener("click", () => {
     setPowerOnMode(b.dataset.mode);
     markStartupChanges();
+    planStartupSave();
   }));
 
-/// Writes the startup pick and the power-on look to the devices. With nothing changed it
-/// saves both again.
+/// Saves the startup pick and power-on look, writing only to the devices that don't hold
+/// it yet.
 async function saveStartupToDevices() {
-  const button = $("#startup-save");
-  const value = $("#startup-profile").value;
-  const dark = value === DARK_AT_STARTUP;
-  button.disabled = true;
-  $("#power-on-result").textContent = "Saving…";
+  const { value, name, dark } = startupPick();
+  const lianLi = startupPlan.lian_li;
+  const other = startupPlan.other;
+  startupSaving = lianLi.length > 0;
+  $("#startup-save").disabled = true;
+  $("#power-on-result").textContent = other.length ? "Saving…" : "";
   try {
-    await invoke("set_startup_profile", { name: dark ? null : value || null, dark, whenLocked: $("#startup-locked").checked });
-    await invoke("resave_startup_lighting");
-    if (value) toast("Saving the startup lighting: your Lian Li devices will show it for a few seconds");
-    const r = await invoke("save_power_on_lighting", { style: powerOnMode });
+    const r = await invoke("save_startup", { name, dark, whenLocked: $("#startup-locked").checked, style: powerOnMode });
+    if (lianLi.length) toast(`Saving the startup lighting to ${lianLi.join(", ")}: they'll show it for a few seconds`);
     const parts = [];
     if (r.saved.length) parts.push(`Power-on look saved on ${r.saved.join(", ")}.`);
     if (r.unsupported.length)
       parts.push(`RGBable can't save to ${r.unsupported.join(", ")}: they keep whatever they last stored themselves (for example, lighting saved with their maker's app).`);
     if (r.failed.length) parts.push(`Couldn't save on ${r.failed.join(", ")}; see the log.`);
     $("#power-on-result").textContent = parts.join(" ");
-    startupSaved = { pick: value, style: powerOnMode, pending: false };
+    startupSaved = { pick: value, style: powerOnMode };
+    startupPlan = { lian_li: lianLi, other: [] };
     markStartupChanges();
     refresh();
   } catch (err) {
+    startupSaving = false;
     $("#power-on-result").textContent = "";
     toast(String(err), true);
-  } finally {
-    button.disabled = false;
+    markStartupChanges();
   }
 }
 $("#startup-save").addEventListener("click", saveStartupToDevices);

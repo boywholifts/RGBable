@@ -87,6 +87,7 @@ struct Overview {
     startup_dark: bool,
     startup_saved: Option<engine::StartupSaved>,
     startup_pending: bool,
+    startup_saving: bool,
     power_on_style: Option<openrgb::PowerOnStyle>,
     all_off: bool,
     /// LCD fan screens connected right now; the Fan screens page shows only when there are some.
@@ -307,6 +308,7 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         startup_dark: config.startup_dark,
         startup_saved: config.startup_saved.clone(),
         startup_pending: config.startup_pending,
+        startup_saving: standby::saving(),
         power_on_style: config.power_on_style,
         all_off: config.all_off,
         fan_screens: state.engine.fan_screens.count(),
@@ -1418,16 +1420,79 @@ fn set_startup_profile(
     when_locked: bool,
 ) {
     // only remembered here; Save to devices writes it to them
-    state.engine.update_config(|c| {
-        let before = (c.startup_dark, c.startup_profile.clone());
-        c.startup_dark = dark;
-        c.startup_profile =
-            name.filter(|n| !dark && c.lighting_profiles.iter().any(|p| &p.name == n));
-        c.startup_profile_when_locked = when_locked;
-        if before != (c.startup_dark, c.startup_profile.clone()) {
-            c.startup_pending = true;
-        }
+    state
+        .engine
+        .update_config(|c| pick_startup(c, name, dark, when_locked));
+}
+
+fn pick_startup(c: &mut engine::Config, name: Option<String>, dark: bool, when_locked: bool) {
+    c.startup_dark = dark;
+    c.startup_profile = name.filter(|n| !dark && c.lighting_profiles.iter().any(|p| &p.name == n));
+    c.startup_profile_when_locked = when_locked;
+}
+
+/// What a press of Save to devices would write, for the startup pick and power-on look on
+/// the page (saved or not): the wireless devices and the other devices that don't hold it.
+#[derive(Serialize)]
+struct StartupPlan {
+    lian_li: Vec<String>,
+    other: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn startup_save_plan(
+    state: State<'_, AppState>,
+    name: Option<String>,
+    dark: bool,
+    style: openrgb::PowerOnStyle,
+) -> StartupPlan {
+    let mut config = state.engine.config();
+    let when_locked = config.startup_profile_when_locked;
+    pick_startup(&mut config, name, dark, when_locked);
+    let view = standby::startup_view(&config);
+    StartupPlan {
+        lian_li: view
+            .as_ref()
+            .map(|(view, _)| {
+                standby::needing_save(&state.engine, view)
+                    .into_iter()
+                    .map(|d| d.1)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        other: lights::power_on_needed(
+            &state.engine,
+            &state.openrgb,
+            view.as_ref().map_or(&config, |v| &v.0),
+            style,
+        ),
+    }
+}
+
+/// Saves the startup pick and power-on look: to the other devices now (their result comes
+/// back), and to the wireless ones in the background, only where they don't hold it yet.
+#[tauri::command(async)]
+fn save_startup(
+    state: State<'_, AppState>,
+    name: Option<String>,
+    dark: bool,
+    when_locked: bool,
+    style: openrgb::PowerOnStyle,
+) -> lights::PowerOnSaved {
+    let config = state.engine.update_config(|c| {
+        pick_startup(c, name, dark, when_locked);
+        c.power_on_style = Some(style);
+        c.clone()
     });
+    let view = standby::startup_view(&config);
+    let saved = lights::save_power_on_lighting(
+        &state.engine,
+        &state.openrgb,
+        view.as_ref().map_or(&config, |v| &v.0),
+        style,
+    );
+    save_startup_lighting(&state);
+    saved
 }
 
 #[tauri::command]
@@ -1435,24 +1500,14 @@ fn resave_startup_lighting(state: State<'_, AppState>) {
     save_startup_lighting(&state);
 }
 
-/// Saves the startup lighting to the devices in the background: they show it for a few
-/// seconds, then go back.
+/// Saves the startup lighting to the devices that don't hold it, in the background: they
+/// show it for a few seconds, then go back. Those that miss are tried once more later.
 fn save_startup_lighting(state: &State<'_, AppState>) {
-    state.engine.update_config(|c| c.startup_pending = false);
-    let (engine, openrgb) = (state.engine.clone(), state.openrgb.clone());
-    std::thread::spawn(move || standby::save(&engine, &openrgb));
-}
-
-#[tauri::command(async)]
-fn save_power_on_lighting(
-    state: State<'_, AppState>,
-    style: openrgb::PowerOnStyle,
-) -> lights::PowerOnSaved {
-    let saved = lights::save_power_on_lighting(&state.engine, &state.openrgb, style);
-    state
-        .engine
-        .update_config(|c| c.power_on_style = Some(style));
-    saved
+    let engine = state.engine.clone();
+    std::thread::spawn(move || {
+        let missed = standby::save(&engine);
+        standby::retry_missed(engine, missed);
+    });
 }
 
 #[tauri::command(async)]
@@ -2308,7 +2363,8 @@ fn main() {
             set_device_warmth,
             fan_screens,
             set_startup_profile,
-            save_power_on_lighting,
+            startup_save_plan,
+            save_startup,
             set_fan_screen,
             save_fan_screen_power_on,
             rename_fan_screen,

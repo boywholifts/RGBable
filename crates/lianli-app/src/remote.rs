@@ -388,6 +388,8 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         save_lighting_profile [state] { name: String, screen: Option<bool> } res;
         apply_lighting_profile [state] { name: String } res;
         set_startup_profile [state] { name: Option<String>, dark: bool, when_locked: bool } val;
+        startup_save_plan [state] { name: Option<String>, dark: bool, style: crate::openrgb::PowerOnStyle } val;
+        save_startup [state] { name: Option<String>, dark: bool, when_locked: bool, style: crate::openrgb::PowerOnStyle } val;
         rename_lighting_profile [state] { name: String, to: String } res;
         delete_lighting_profile [state] { name: String } val;
         select_fan_profile [state] { index: usize } val;

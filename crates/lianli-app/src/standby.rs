@@ -1,8 +1,9 @@
 //! Startup lighting: what the PC shows while it's off (and, if chosen, locked), either a
 //! lighting profile or everything dark. The Lian Li wireless devices keep a stored effect
-//! through a power cycle, so it's saved to them when it's chosen or changed: they show it
-//! for a few seconds while it saves, then go back to the lighting from before, and their
-//! everyday lighting isn't saved over it. Nothing happens at shutdown, which used to hold
+//! through a power cycle, so it's saved to them on Save to devices: only those that don't
+//! hold it yet show it for a few seconds and are told one by one to store it, and only at
+//! full size (or with a few fewer shades), never with frames cut. Their everyday lighting
+//! isn't saved over it. Nothing happens at shutdown, which used to hold
 //! Windows up while every device took the profile.
 
 use crate::engine::Engine;
@@ -16,7 +17,7 @@ use tracing::info;
 
 /// How long a save waits for every wireless device to take the startup lighting: with
 /// no shutdown waiting on it, long enough for each to land one at a time, with retries.
-const CONFIRM_WAIT: Duration = Duration::from_secs(40);
+const CONFIRM_WAIT: Duration = Duration::from_secs(90);
 
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -32,10 +33,11 @@ pub fn wanted(config: &crate::engine::Config) -> bool {
     config.startup_dark || config.startup_profile.is_some()
 }
 
-/// Puts the startup lighting on, keeping the lighting from before, and stores it on the
-/// wireless devices. Returns the devices that didn't take it, or None if there was
-/// nothing to put on.
-pub fn enter(engine: &Engine, openrgb: &OpenRgb, why: &str) -> Option<(String, Vec<String>)> {
+/// Puts the startup lighting on while the PC is locked, keeping the lighting from before.
+/// Nothing is stored: the devices already hold the startup lighting from its last save,
+/// and storing whatever landed here could keep a cut-down version.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn enter(engine: &Engine, openrgb: &OpenRgb, why: &str) -> Option<String> {
     let applied = engine.update_config(|c| {
         if c.before_standby.is_some() {
             return None;
@@ -66,44 +68,131 @@ pub fn enter(engine: &Engine, openrgb: &OpenRgb, why: &str) -> Option<(String, V
     let what = applied?;
     info!("{why}: showing {what}");
     relight(engine, openrgb);
-    let missed = engine.wait_for_lighting(CONFIRM_WAIT);
-    engine.store_wireless_lighting();
-    Some((what, missed))
+    Some(what)
 }
 
-/// Saves the startup lighting to the wireless devices, then puts the lighting from
-/// before back on. Called when the startup lighting is chosen or its profile changes.
-pub fn save(engine: &Engine, openrgb: &OpenRgb) {
+/// The settings as they'd be with the startup lighting on, and what it's called; None
+/// without startup lighting.
+pub fn startup_view(config: &crate::engine::Config) -> Option<(crate::engine::Config, String)> {
+    let mut view = config.clone();
+    if config.startup_dark {
+        view.all_off = true;
+        return Some((view, "everything dark".into()));
+    }
+    let name = config.startup_profile.as_ref()?;
+    let profile = config.lighting_profiles.iter().find(|p| &p.name == name)?;
+    lighting_profiles::apply(&mut view, profile);
+    Some((view, format!("the startup profile {name}")))
+}
+
+/// The wireless devices that don't hold the startup lighting of `view` yet, by id and name.
+pub fn needing_save(engine: &Engine, view: &crate::engine::Config) -> Vec<(String, String)> {
+    let stored = engine.config().startup_stored;
+    engine
+        .wireless_devices()
+        .into_iter()
+        .filter(|(id, _)| stored.get(id) != Some(&Engine::stored_key(view, id)))
+        .collect()
+}
+
+/// One save at a time: a retry and a press of the button mustn't preview over each other.
+static SAVING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// A save to the wireless devices is going on.
+pub fn saving() -> bool {
+    SAVING.is_locked()
+}
+
+/// Saves the startup lighting to the wireless devices that don't hold it yet: they alone
+/// show it while it lands, are told one by one to store it, and go back to the everyday
+/// lighting. Returns the ids of those that didn't take it.
+pub fn save(engine: &Engine) -> Vec<String> {
+    let _one = SAVING.lock();
     let config = engine.config();
     engine.hold_stored_lighting(wanted(&config));
-    if !wanted(&config) {
-        engine.update_config(|c| c.startup_saved = None);
-        return;
-    }
-    // locked with the startup lighting on: it's already showing, so just store it
-    if config.before_standby.is_some() {
-        engine.store_wireless_lighting();
-        return;
-    }
-    let Some((what, missed)) = enter(engine, openrgb, "Saving the startup lighting") else {
-        return;
+    let Some((view, what)) = startup_view(&config) else {
+        engine.update_config(|c| {
+            c.startup_saved = None;
+            // stored lighting follows the everyday lighting again from here
+            c.startup_stored.clear();
+        });
+        return Vec::new();
     };
-    let total = engine.wireless_count();
+    let targets: Vec<String> = needing_save(engine, &view)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    if !targets.is_empty() {
+        info!("Saving {what} on {}", targets.join(", "));
+        engine.preview_lighting(&targets, &view);
+        let (landed, _) = engine.wait_for_preview(&targets, CONFIRM_WAIT);
+        let stored = engine.store_lighting_on(&landed);
+        // the store command goes out after the devices took the lighting, so give it a
+        // moment before they're put back on the everyday lighting
+        std::thread::sleep(Duration::from_millis(800));
+        engine.end_preview(&targets);
+        engine.update_config(|c| {
+            for id in &stored {
+                c.startup_stored
+                    .insert(id.clone(), Engine::stored_key(&view, id));
+            }
+        });
+    }
+    let devices = engine.wireless_devices();
+    let missed = needing_save(engine, &view);
+    for (id, name) in devices.iter().filter(|d| targets.contains(&d.0)) {
+        if missed.iter().any(|m| &m.0 == id) {
+            engine.note_device(id, name, format!("didn't take {what}"), true);
+        } else {
+            engine.note_device(id, name, format!("saved {what}"), false);
+        }
+    }
     let saved = crate::engine::StartupSaved {
         what,
-        saved: total.saturating_sub(missed.len()),
-        total,
-        missed,
+        saved: devices.len().saturating_sub(missed.len()),
+        total: devices.len(),
+        missed: missed.iter().map(|m| m.1.clone()).collect(),
         at_ms: crate::engine::now_ms(),
     };
     info!(
-        "startup lighting saved on {} of {} wireless devices",
+        "startup lighting: {} of {} wireless devices hold it",
         saved.saved, saved.total
     );
-    engine.update_config(|c| c.startup_saved = Some(saved));
-    if restore(engine) {
-        relight(engine, openrgb);
+    engine.update_config(|c| {
+        c.startup_saved = Some(saved);
+        c.startup_pending = false;
+    });
+    missed.into_iter().map(|m| m.0).collect()
+}
+
+/// After a save some devices missed: tries them once more when they're answering again,
+/// unless another save has started by then.
+pub fn retry_missed(engine: Arc<Engine>, missed: Vec<String>) {
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    if missed.is_empty() {
+        return;
     }
+    std::thread::spawn(move || {
+        // a minute's rest first: a device that just missed is often in a bad spell
+        let started = std::time::Instant::now();
+        std::thread::sleep(Duration::from_secs(60));
+        while started.elapsed() < Duration::from_secs(15 * 60) {
+            if GENERATION.load(Ordering::Acquire) != generation {
+                return;
+            }
+            if missed.iter().all(|id| engine.answering(id)) {
+                info!("trying the startup lighting again on {}", missed.join(", "));
+                save(&engine);
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(15));
+        }
+        info!(
+            "{} never answered well enough to try the startup lighting again",
+            missed.join(", ")
+        );
+    });
 }
 
 /// Puts back the lighting from before the startup profile went on.
@@ -304,5 +393,45 @@ mod tests {
         assert!(!back.all_off);
         assert_eq!(back.devices["fan"].color, Some([0, 0, 255]));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_devices_whose_startup_lighting_changed_need_saving_again() {
+        let mut config = crate::engine::Config::default();
+        for (id, color) in [("fan", [255, 0, 0]), ("strimer", [0, 255, 0])] {
+            config.devices.insert(
+                id.into(),
+                DeviceConfig {
+                    color: Some(color),
+                    ..DeviceConfig::default()
+                },
+            );
+        }
+        let profile = lighting_profiles::capture(&config, "Boot");
+        config.lighting_profiles.push(profile);
+        config.startup_profile = Some("Boot".into());
+        let (view, _) = startup_view(&config).unwrap();
+        let fan = Engine::stored_key(&view, "fan");
+        let strimer = Engine::stored_key(&view, "strimer");
+        assert_ne!(fan, strimer);
+
+        // the profile changes for the fan only
+        config.lighting_profiles[0]
+            .devices
+            .get_mut("fan")
+            .unwrap()
+            .color = Some([0, 0, 255]);
+        let (view, _) = startup_view(&config).unwrap();
+        assert_ne!(Engine::stored_key(&view, "fan"), fan);
+        assert_eq!(Engine::stored_key(&view, "strimer"), strimer);
+
+        // dark until sign-in is one look for every device
+        config.startup_dark = true;
+        let (view, what) = startup_view(&config).unwrap();
+        assert_eq!(what, "everything dark");
+        assert_eq!(
+            Engine::stored_key(&view, "fan"),
+            Engine::stored_key(&view, "strimer")
+        );
     }
 }

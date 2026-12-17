@@ -671,40 +671,106 @@ pub struct PowerOnSaved {
     pub failed: Vec<String>,
 }
 
-/// Stores a plain or breathing version of each OpenRGB device's lighting in the device
-/// itself, then puts every device back under RGBable's control.
-pub fn save_power_on_lighting(
+/// An OpenRGB device's power-on look under `view` (the settings with the startup lighting
+/// on) as a number, to tell whether it holds it already.
+fn power_on_key(color: [u8; 3], style: crate::openrgb::PowerOnStyle) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{style:?} {color:?}").hash(&mut h);
+    h.finish()
+}
+
+struct PowerOnTarget {
+    device: OrgbDevice,
+    id: String,
+    name: String,
+    color: [u8; 3],
+    needed: bool,
+}
+
+/// The OpenRGB devices that can keep a power-on look, with their id, name, color and
+/// whether they need `style` stored (they don't hold that look yet).
+fn power_on_targets(
     engine: &Engine,
     openrgb: &OpenRgb,
+    view: &Config,
     style: crate::openrgb::PowerOnStyle,
-) -> PowerOnSaved {
-    // with a startup profile, the PC boots showing it, so that's what these should match
-    let mut config = engine.config();
-    if let Some(profile) = config
-        .startup_profile
-        .as_ref()
-        .and_then(|name| config.lighting_profiles.iter().find(|p| &p.name == name))
-        .cloned()
-    {
-        crate::lighting_profiles::apply(&mut config, &profile);
-    }
-    if config.startup_dark {
-        config.all_off = true;
-    }
-    let mut result = PowerOnSaved::default();
+) -> (Vec<PowerOnTarget>, Vec<String>) {
+    let stored = engine.config().power_on_stored;
+    let mut targets = Vec::new();
+    let mut unsupported = Vec::new();
     for device in openrgb.view().devices {
         let id = openrgb_id(&device);
-        if config.devices.get(&id).is_some_and(|d| d.hidden) {
+        if view.devices.get(&id).is_some_and(|d| d.hidden) {
             continue;
         }
-        let name = config
+        let name = view
             .devices
             .get(&id)
             .and_then(|d| d.name.clone())
             .unwrap_or_else(|| device.name.clone());
-        let color = power_on_color(&config, &device);
+        if !openrgb.can_save_power_on(device.index, style) {
+            unsupported.push(name);
+            continue;
+        }
+        let color = power_on_color(view, &device);
+        let needed = stored.get(&id) != Some(&power_on_key(color, style));
+        targets.push(PowerOnTarget {
+            device,
+            id,
+            name,
+            color,
+            needed,
+        });
+    }
+    (targets, unsupported)
+}
+
+/// The names of the OpenRGB devices a save of `style` would write to.
+pub fn power_on_needed(
+    engine: &Engine,
+    openrgb: &OpenRgb,
+    view: &Config,
+    style: crate::openrgb::PowerOnStyle,
+) -> Vec<String> {
+    power_on_targets(engine, openrgb, view, style)
+        .0
+        .into_iter()
+        .filter(|t| t.needed)
+        .map(|t| t.name)
+        .collect()
+}
+
+/// Stores a plain or breathing version of their lighting under `view` in the OpenRGB
+/// devices that don't hold it yet, then puts every device back under RGBable's control.
+pub fn save_power_on_lighting(
+    engine: &Engine,
+    openrgb: &OpenRgb,
+    view: &Config,
+    style: crate::openrgb::PowerOnStyle,
+) -> PowerOnSaved {
+    let (targets, unsupported) = power_on_targets(engine, openrgb, view, style);
+    let mut result = PowerOnSaved {
+        unsupported,
+        ..PowerOnSaved::default()
+    };
+    let mut stored = Vec::new();
+    for PowerOnTarget {
+        device,
+        id,
+        name,
+        color,
+        needed,
+    } in targets
+    {
+        if !needed {
+            continue;
+        }
         match openrgb.save_power_on(device.index, color, style) {
-            Ok(true) => result.saved.push(name),
+            Ok(true) => {
+                stored.push((id, power_on_key(color, style)));
+                result.saved.push(name);
+            }
             Ok(false) => result.unsupported.push(name),
             Err(e) => {
                 warn!("{name}: storing power-on lighting: {e:#}");
@@ -713,12 +779,17 @@ pub fn save_power_on_lighting(
         }
     }
     info!(
-        "power-on lighting stored on {} OpenRGB device(s); {} can't keep it",
+        "power-on lighting stored on {} OpenRGB device(s); {} failed",
         result.saved.len(),
-        result.unsupported.len()
+        result.failed.len()
     );
-    openrgb.reassert_direct();
-    sync_openrgb_effects(engine, openrgb);
+    if !stored.is_empty() {
+        engine.update_config(|c| c.power_on_stored.extend(stored));
+    }
+    if !result.saved.is_empty() || !result.failed.is_empty() {
+        openrgb.reassert_direct();
+        sync_openrgb_effects(engine, openrgb);
+    }
     result
 }
 

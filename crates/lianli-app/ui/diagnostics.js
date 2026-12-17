@@ -195,7 +195,7 @@ function renderPresence(data) {
   );
   $("#diag-events").replaceChildren(
     ...data.presence_events.slice(0, 20).map((e) =>
-      el("li", { class: e.missing ? "bad" : "ok" }, `${clock(e.at_ms)}  ${e.name} ${e.missing ? `went missing (not heard for ${e.unheard_s} s)` : "came back"}`),
+      el("li", { class: e.missing ? "bad" : "ok" }, `${clock(e.at_ms)}  ${e.name} ${e.note || (e.missing ? `went missing (not heard for ${e.unheard_s} s)` : "came back")}`),
     ),
   );
 }

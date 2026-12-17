@@ -162,6 +162,13 @@ pub struct Config {
     /// saved to the devices since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub startup_pending: bool,
+    /// Which version of the startup lighting each Lian Li wireless device holds (see
+    /// `Engine::stored_key`), so a save only goes to those that don't have it yet.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub startup_stored: BTreeMap<String, u64>,
+    /// The same for the other devices' power-on look: their style and color.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub power_on_stored: BTreeMap<String, u64>,
     /// What the other devices were last told to show at power-on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_on_style: Option<crate::openrgb::PowerOnStyle>,
@@ -534,6 +541,10 @@ pub struct PresenceEvent {
     pub at_ms: u64,
     /// When it went missing: how long it had been since it was last heard.
     pub unheard_s: u64,
+    /// Something else that happened to it, such as a save it missed, instead of going
+    /// missing or coming back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -647,7 +658,44 @@ struct Controller {
     settled: AtomicBool,
     /// How its lighting uploads have gone, for the diagnostics page.
     diag: Mutex<LightingDiag>,
+    /// While it's being shown the startup lighting to store: that lighting's start time
+    /// and chain, which can differ from the everyday ones in the settings.
+    preview: Mutex<Option<Layout>>,
+    /// Being saved to: its effect may only lose a few shades to fit, never frames.
+    saving: AtomicBool,
+    /// It confirmed its latest lighting (rather than being given up on).
+    confirmed: AtomicBool,
+    /// How far that confirmed lighting was cut down (0 is full size).
+    landed_level: std::sync::atomic::AtomicU8,
 }
+
+/// A device's start time and chain settings, as prepared uploads use them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Layout {
+    delay: u32,
+    span: Option<crate::effects::Span>,
+    turn: Option<crate::effects::Span>,
+    chain_speed: Option<u8>,
+}
+
+impl Layout {
+    fn of(config: &Config, id: &str) -> Self {
+        let (delay, span, turn) = config
+            .devices
+            .get(id)
+            .map_or((0, None, None), |d| (d.start_delay(), d.span, d.turn));
+        Layout {
+            delay,
+            span,
+            turn,
+            chain_speed: config.chain_speed,
+        }
+    }
+}
+
+/// The largest cut a stored startup effect may have: level 1 only uses fewer shades in its
+/// fades, while level 2 and up drop frames (choppy) or end on a still frame.
+const STORE_LEVEL: u8 = 1;
 
 #[derive(Default, Clone)]
 struct LightingDiag {
@@ -704,6 +752,9 @@ pub struct Engine {
     started: Instant,
     /// When each wireless device was last heard and how often it dropped out.
     presence: Mutex<Presence>,
+    /// One settings write at a time: two at once share the temporary file, and the one
+    /// that finishes second could put older settings back.
+    save_lock: Mutex<()>,
     wired: RwLock<Vec<Arc<WiredPart>>>,
     aios: RwLock<Vec<Arc<HydroShiftLcdController>>>,
     controllers: RwLock<Vec<Arc<Controller>>>,
@@ -727,6 +778,7 @@ impl Engine {
             ring: RwLock::new(None),
             started: Instant::now(),
             presence: Mutex::default(),
+            save_lock: Mutex::new(()),
             wired: RwLock::new(Vec::new()),
             aios: RwLock::new(Vec::new()),
             controllers: RwLock::new(Vec::new()),
@@ -805,6 +857,7 @@ impl Engine {
                     missing,
                     at_ms: epoch_ms(SystemTime::now()),
                     unheard_s: now.duration_since(since).as_secs(),
+                    note: None,
                 });
             }
         }
@@ -940,6 +993,8 @@ impl Engine {
     }
 
     fn save_config(&self) {
+        let _one = self.save_lock.lock();
+        // taken inside the lock, so the last write is always the newest settings
         let config = self.config.lock().clone();
         match serde_json::to_string_pretty(&config) {
             Ok(text) => {
@@ -1536,6 +1591,10 @@ impl Engine {
                 dark: AtomicBool::new(false),
                 warmth: std::sync::atomic::AtomicI8::new(render::GLOBAL_WARMTH),
                 settled: AtomicBool::new(true),
+                preview: Mutex::new(None),
+                saving: AtomicBool::new(false),
+                confirmed: AtomicBool::new(false),
+                landed_level: std::sync::atomic::AtomicU8::new(0),
                 diag: Default::default(),
             }));
         }
@@ -1557,6 +1616,10 @@ impl Engine {
                 dark: AtomicBool::new(false),
                 warmth: std::sync::atomic::AtomicI8::new(render::GLOBAL_WARMTH),
                 settled: AtomicBool::new(true),
+                preview: Mutex::new(None),
+                saving: AtomicBool::new(false),
+                confirmed: AtomicBool::new(false),
+                landed_level: std::sync::atomic::AtomicU8::new(0),
                 diag: Default::default(),
             }));
         }
@@ -1579,6 +1642,10 @@ impl Engine {
                 dark: AtomicBool::new(false),
                 warmth: std::sync::atomic::AtomicI8::new(render::GLOBAL_WARMTH),
                 settled: AtomicBool::new(true),
+                preview: Mutex::new(None),
+                saving: AtomicBool::new(false),
+                confirmed: AtomicBool::new(false),
+                landed_level: std::sync::atomic::AtomicU8::new(0),
                 diag: Default::default(),
             }));
         }
@@ -1802,15 +1869,6 @@ impl Engine {
                     .map_or_else(|| c.id.clone(), |v| v.name.clone())
             })
             .collect()
-    }
-
-    /// How many wireless devices take lighting.
-    pub fn wireless_count(&self) -> usize {
-        self.controllers
-            .read()
-            .iter()
-            .filter(|c| matches!(c.target, Target::Wireless { .. }))
-            .count()
     }
 
     pub fn blank_and_wait(&self, ids: &[String], timeout: Duration) {
@@ -2230,6 +2288,9 @@ impl Engine {
                             };
                             let upload = upload.clone();
                             states.insert(mac, State::Settled { upload, strikes: 0 });
+                            ctl.landed_level
+                                .store(shrink.get(&mac).copied().unwrap_or(0), Ordering::Release);
+                            ctl.confirmed.store(true, Ordering::Release);
                             ctl.settled.store(true, Ordering::Release);
                             ctl.diag.lock().confirmed_at = Some(Instant::now());
                             None
@@ -2242,7 +2303,12 @@ impl Engine {
                         } else if *sends >= SHRINK_AFTER_SENDS
                             && wireless.heard_recently(&mac)
                             && !ctl.shown_lighting().is_static()
-                            && shrink.get(&mac).copied().unwrap_or(0) < MAX_SHRINK
+                            && shrink.get(&mac).copied().unwrap_or(0)
+                                < if ctl.saving.load(Ordering::Acquire) {
+                                    STORE_LEVEL
+                                } else {
+                                    MAX_SHRINK
+                                }
                         {
                             let level = shrink.get(&mac).copied().unwrap_or(0) + 1;
                             shrink.insert(mac, level);
@@ -2322,13 +2388,10 @@ impl Engine {
                 }
 
                 let prepare = |level: u8| {
-                    let config = self.config();
-                    let (delay, span, turn) = config
-                        .devices
-                        .get(&ctl.id)
-                        .map_or((0, None, None), |d| (d.start_delay(), d.span, d.turn));
-                    let chain = (span, turn, config.chain_speed);
-                    prepare_lighting(wireless, ctl, &mac, level, delay, chain)
+                    let layout = (*ctl.preview.lock())
+                        .unwrap_or_else(|| Layout::of(&self.config(), &ctl.id));
+                    let chain = (layout.span, layout.turn, layout.chain_speed);
+                    prepare_lighting(wireless, ctl, &mac, level, layout.delay, chain)
                 };
                 let (upload, sends) = match resend {
                     // prepared again rather than re-sent as is: the loop's starting point
@@ -2339,13 +2402,22 @@ impl Engine {
                     _ => {
                         ctl.dirty.store(false, Ordering::Release);
                         ctl.settled.store(false, Ordering::Release);
+                        ctl.confirmed.store(false, Ordering::Release);
                         // A missed confirmation can be radio trouble rather than size, so a
                         // new effect starts at full size instead of inheriting a still frame.
                         if dirty {
                             shrink.remove(&mac);
                             shrunk_at.remove(&mac);
                             unsaved = Some(Instant::now());
-                            if let Some(&level) = fits_at.get(&(mac, lighting_key(ctl))) {
+                            if let Some(level) =
+                                fits_at.get(&(mac, lighting_key(ctl))).map(|&level| {
+                                    if ctl.saving.load(Ordering::Acquire) {
+                                        level.min(STORE_LEVEL)
+                                    } else {
+                                        level
+                                    }
+                                })
+                            {
                                 info!("{}: starting at level {level}, where this lighting fit last time", ctl.id);
                                 shrink.insert(mac, level);
                                 shrunk_at.insert(mac, Instant::now());
@@ -2507,6 +2579,200 @@ impl Engine {
             if !sent_any {
                 thread::sleep(Duration::from_millis(30));
             }
+        }
+    }
+
+    /// What a device shows under `view` (the settings with the startup lighting put on), as
+    /// a number: equal numbers mean the device needs nothing new stored.
+    pub fn stored_key(view: &Config, id: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let device = view.devices.get(id);
+        let dark = view.all_off || device.is_some_and(|d| d.off);
+        let lighting = if dark {
+            Lighting::default()
+        } else {
+            device.map(DeviceConfig::lighting).unwrap_or_default()
+        };
+        let warmth = device.and_then(|d| d.warmth);
+        let color = device.and_then(|d| d.color).filter(|_| !dark);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!(
+            "{lighting:?} {color:?} {warmth:?} {:?}",
+            Layout::of(view, id)
+        )
+        .hash(&mut h);
+        h.finish()
+    }
+
+    /// The Lian Li wireless devices here now, by id and name.
+    pub fn wireless_devices(&self) -> Vec<(String, String)> {
+        let views = self.devices();
+        self.controllers
+            .read()
+            .iter()
+            .filter(|c| matches!(c.target, Target::Wireless { .. }))
+            .map(|c| {
+                let name = views
+                    .iter()
+                    .find(|v| v.id == c.id)
+                    .map_or_else(|| c.id.clone(), |v| v.name.clone());
+                (c.id.clone(), name)
+            })
+            .collect()
+    }
+
+    /// Shows the wireless devices `ids` their lighting from `view` without changing the
+    /// settings, ready to store; the others carry on as they are.
+    pub fn preview_lighting(&self, ids: &[String], view: &Config) {
+        for ctl in self
+            .controllers
+            .read()
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+        {
+            let device = view.devices.get(&ctl.id);
+            if let Some(color) = device.and_then(|d| d.color) {
+                *ctl.colors.lock() = vec![color; ctl.leds];
+            }
+            *ctl.lighting.lock() = device.map(DeviceConfig::lighting).unwrap_or_default();
+            ctl.dark.store(
+                view.all_off || device.is_some_and(|d| d.off),
+                Ordering::Release,
+            );
+            ctl.warmth.store(
+                device
+                    .and_then(|d| d.warmth)
+                    .unwrap_or(render::GLOBAL_WARMTH),
+                Ordering::Release,
+            );
+            *ctl.preview.lock() = Some(Layout::of(view, &ctl.id));
+            ctl.saving.store(true, Ordering::Release);
+            ctl.confirmed.store(false, Ordering::Release);
+            ctl.settled.store(false, Ordering::Release);
+            ctl.dirty.store(true, Ordering::Release);
+        }
+    }
+
+    /// Waits (at most `timeout`) for the previewed devices `ids` to take their lighting, and
+    /// returns those that did at a size fit to store, and those that didn't.
+    pub fn wait_for_preview(
+        &self,
+        ids: &[String],
+        timeout: Duration,
+    ) -> (Vec<String>, Vec<String>) {
+        let targets: Vec<Arc<Controller>> = self
+            .controllers
+            .read()
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+            .cloned()
+            .collect();
+        let done =
+            |c: &Controller| c.settled.load(Ordering::Acquire) && !c.dirty.load(Ordering::Acquire);
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline && !targets.iter().all(|c| done(c)) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        let landed = |c: &Controller| {
+            done(c)
+                && c.confirmed.load(Ordering::Acquire)
+                && c.landed_level.load(Ordering::Acquire) <= STORE_LEVEL
+        };
+        let (ok, missed): (Vec<_>, Vec<_>) = targets.iter().partition(|c| landed(c));
+        (
+            ok.iter().map(|c| c.id.clone()).collect(),
+            missed.iter().map(|c| c.id.clone()).collect(),
+        )
+    }
+
+    /// Stores what each of the wireless devices `ids` is showing now, one at a time.
+    pub fn store_lighting_on(&self, ids: &[String]) -> Vec<String> {
+        let Some(wireless) = self.wireless.read().clone() else {
+            return Vec::new();
+        };
+        let mut stored = Vec::new();
+        for ctl in self
+            .controllers
+            .read()
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+        {
+            let Target::Wireless { mac } = ctl.target else {
+                continue;
+            };
+            match wireless.save_rf_config_to(Some(mac)) {
+                Ok(()) => stored.push(ctl.id.clone()),
+                Err(e) => warn!("{}: storing its lighting: {e:#}", ctl.id),
+            }
+        }
+        if !stored.is_empty() {
+            info!("stored the startup lighting on {}", stored.join(", "));
+        }
+        stored
+    }
+
+    /// Puts the previewed devices `ids` back on their everyday lighting.
+    pub fn end_preview(&self, ids: &[String]) {
+        let config = self.config();
+        for ctl in self
+            .controllers
+            .read()
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+        {
+            *ctl.preview.lock() = None;
+            ctl.saving.store(false, Ordering::Release);
+            if let Some(color) = config.devices.get(&ctl.id).and_then(|d| d.color) {
+                *ctl.colors.lock() = vec![color; ctl.leds];
+            }
+            *ctl.lighting.lock() = config
+                .devices
+                .get(&ctl.id)
+                .map(DeviceConfig::lighting)
+                .unwrap_or_default();
+            ctl.dark.store(
+                config.all_off || config.devices.get(&ctl.id).is_some_and(|d| d.off),
+                Ordering::Release,
+            );
+            ctl.warmth.store(
+                config
+                    .devices
+                    .get(&ctl.id)
+                    .and_then(|d| d.warmth)
+                    .unwrap_or(render::GLOBAL_WARMTH),
+                Ordering::Release,
+            );
+            ctl.dirty.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether the wireless device `id` is answering and showing its lighting, so a save
+    /// it missed can be tried again.
+    pub fn answering(&self, id: &str) -> bool {
+        let Some(wireless) = self.wireless.read().clone() else {
+            return false;
+        };
+        self.controllers.read().iter().any(|c| {
+            c.id == id
+                && matches!(&c.target, Target::Wireless { mac } if wireless.heard_recently(mac))
+                && c.settled.load(Ordering::Acquire)
+                && !c.dirty.load(Ordering::Acquire)
+        })
+    }
+
+    /// A line in a device's history on the diagnostics page, such as a save it missed.
+    pub fn note_device(&self, id: &str, name: &str, note: String, problem: bool) {
+        let mut presence = self.presence.lock();
+        presence.events.push_back(PresenceEvent {
+            id: id.to_string(),
+            name: name.to_string(),
+            missing: problem,
+            at_ms: epoch_ms(SystemTime::now()),
+            unheard_s: 0,
+            note: Some(note),
+        });
+        if presence.events.len() > PRESENCE_EVENTS {
+            presence.events.pop_front();
         }
     }
 
