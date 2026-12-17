@@ -1347,6 +1347,9 @@ fn save_lighting_profile(
         let screen = screen.unwrap_or_else(|| existing.is_some_and(|p| p.oled.is_some()));
         if !screen {
             profile.oled = None;
+        } else if profile.oled.is_none() {
+            // nothing playing now: the profile keeps the video it had
+            profile.oled = existing.and_then(|p| p.oled.clone());
         }
         match c.lighting_profiles.iter_mut().find(|p| p.name == name) {
             Some(existing) => *existing = profile,
