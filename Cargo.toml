@@ -7,19 +7,10 @@ rust-version = "1.98"
 resolver = "2"
 members = [
     "crates/lianli-shared",
-    "crates/lianli-control",
     "crates/lianli-transport",
     "crates/lianli-devices",
-    "crates/lianli-evdi",
-    "crates/lianli-display",
-    "crates/lianli-session",
     "crates/lianli-media",
-    "crates/lianli-daemon",
-    "crates/lianli-gui/src-tauri",
     "crates/lianli-app",
-]
-exclude = [
-    "crates/lianli-gui-old",
 ]
 
 [workspace.dependencies]

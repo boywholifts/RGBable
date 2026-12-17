@@ -85,13 +85,13 @@ cd rgbable\crates\lianli-app
 npx @tauri-apps/cli@^2 build
 ```
 
-The app lives in [`crates/lianli-app`](crates/lianli-app): a Tauri 2 backend in `src/` and a plain HTML/CSS/JS interface in `ui/`. The device drivers are lian-li-linux's `lianli-devices`, `lianli-transport` and `lianli-shared` crates, made to build on Windows.
+The app lives in [`crates/lianli-app`](crates/lianli-app): a Tauri 2 backend in `src/` and a plain HTML/CSS/JS interface in `ui/`. The device drivers are the `lianli-devices`, `lianli-transport`, `lianli-media` and `lianli-shared` crates, which started as lian-li-linux's.
 
 To release, run `crates\lianli-app\release.ps1 1.1.0 -Tag` and push the tag.
 
 ## Credits and license
 
-- [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz: device protocols and drivers. Its Linux daemon and GUI are still in this repository, unchanged.
+- [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz (MIT): device protocols and drivers. RGBable started as a fork of it and is now developed on its own; the Linux daemon, GUI and packaging were removed, and the shared driver crates have been changed a lot since. The code still builds and is tested on Linux, but RGBable ships for Windows only. Device support added to lian-li-linux is brought over by hand.
 - [OpenRGB](https://openrgb.org): non-Lian Li lighting.
 
 MIT. See [LICENSE](LICENSE).

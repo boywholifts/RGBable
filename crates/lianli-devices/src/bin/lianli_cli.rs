@@ -299,9 +299,7 @@ fn oled_image(path: Option<&str>) -> Result<()> {
             } else {
                 src
             };
-            let resized =
-                image::imageops::resize(&src, W, H, image::imageops::FilterType::Lanczos3);
-            resized
+            image::imageops::resize(&src, W, H, image::imageops::FilterType::Lanczos3)
         }
     };
     let mut png = Vec::new();

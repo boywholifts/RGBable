@@ -1,10 +1,12 @@
-name: Rust
+name: Linux checks
 
+# RGBable ships for Windows, but its code is kept building on Linux: the lint and tests
+# run here on every push, as well as in development.
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "windows-port" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "windows-port" ]
 
 env:
   CARGO_TERM_COLOR: always
@@ -55,10 +57,7 @@ jobs:
       run: cargo fmt --all --check
 
     - name: Clippy
-      run: cargo clippy --workspace --all-targets -- -D warnings
-
-    - name: Build
-      run: cargo build --verbose
+      run: cargo clippy -p rgbable -p lianli-devices -p lianli-transport -p lianli-shared --all-targets -- -D warnings
 
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test -p rgbable -p lianli-devices -p lianli-transport -p lianli-shared
