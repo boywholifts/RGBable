@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tracing::info;
 
 /// Long enough for a few hundred replies and several uploads per phase.
-const PHASE: Duration = Duration::from_secs(20 * 60);
+const PHASE: Duration = Duration::from_secs(15 * 60);
 /// Every device gets its lighting again this often, so each phase has uploads to watch.
 const RELIGHT_EVERY: Duration = Duration::from_secs(2 * 60);
 const SAMPLE_EVERY: Duration = Duration::from_secs(10);
@@ -27,38 +27,24 @@ struct Phase {
     hold: bool,
 }
 
-const PHASES: [Phase; 5] = [
-    Phase {
-        name: "Baseline",
-        pwm: DEFAULT_PWM_KEEPALIVE,
-        poll: DEFAULT_POLL,
-        hold: false,
-    },
-    Phase {
-        name: "Fan speed every 5 s",
-        pwm: Duration::from_secs(5),
-        poll: DEFAULT_POLL,
-        hold: false,
-    },
-    Phase {
-        name: "Receiver asked every 1 s",
-        pwm: DEFAULT_PWM_KEEPALIVE,
-        poll: Duration::from_secs(1),
-        hold: false,
-    },
-    Phase {
-        name: "Hold traffic during uploads",
-        pwm: DEFAULT_PWM_KEEPALIVE,
-        poll: DEFAULT_POLL,
-        hold: true,
-    },
-    // the same as the first, to show how much changed over the run by itself
-    Phase {
-        name: "Baseline again",
-        pwm: DEFAULT_PWM_KEEPALIVE,
-        poll: DEFAULT_POLL,
-        hold: false,
-    },
+const NORMAL: Phase = Phase {
+    name: "Normal",
+    pwm: DEFAULT_PWM_KEEPALIVE,
+    poll: DEFAULT_POLL,
+    hold: false,
+};
+/// What the first run pointed to: hold traffic during uploads, fan speed every 5 s.
+const CANDIDATE: Phase = Phase {
+    name: "Hold + fan speed every 5 s",
+    pwm: Duration::from_secs(5),
+    poll: DEFAULT_POLL,
+    hold: true,
+};
+
+/// Normal and the candidate taking turns, so a change in the room over the run (the
+/// first run's two baselines differed fivefold) hits both alike.
+const PHASES: [Phase; 8] = [
+    NORMAL, CANDIDATE, NORMAL, CANDIDATE, NORMAL, CANDIDATE, NORMAL, CANDIDATE,
 ];
 
 #[derive(Clone, Serialize, Default)]
@@ -225,7 +211,38 @@ fn swing(readings: &[u16]) -> f64 {
 }
 
 fn report(results: &[PhaseResult]) -> String {
-    let mut out = String::from("RGBable wireless test run\n\n");
+    let mut out = String::from("RGBable wireless test run\n\nTotals by setting\n");
+    let mut names: Vec<&str> = results.iter().map(|r| r.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        let runs: Vec<&PhaseResult> = results.iter().filter(|r| r.name == name).collect();
+        let (replies, broken) = runs
+            .iter()
+            .fold((0, 0), |(a, b), r| (a + r.replies, b + r.broken));
+        let (uploads, missed) = runs
+            .iter()
+            .fold((0, 0), |(a, b), r| (a + r.uploads, b + r.unconfirmed));
+        let share = |b: u64, n: u64| {
+            if n > 0 {
+                b as f64 / n as f64 * 100.0
+            } else {
+                0.0
+            }
+        };
+        let each: Vec<String> = runs
+            .iter()
+            .map(|r| format!("{:.2}%", share(r.broken, r.replies)))
+            .collect();
+        let _ = writeln!(
+            out,
+            "  {name:<30} {} phases: {broken}/{replies} broken ({:.2}%), {missed}/{uploads} uploads not confirmed; by phase {}",
+            runs.len(),
+            share(broken, replies),
+            each.join(", ")
+        );
+    }
+    out.push('\n');
     let _ = writeln!(
         out,
         "{:<30} {:>8} {:>8} {:>8} {:>8} {:>12} {:>10}",
