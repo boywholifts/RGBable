@@ -130,6 +130,27 @@ pub struct EffectTurn {
     pub unconfirmed: u32,
     /// Devices left showing a cut-down version (or a still frame) at the end of the turn.
     pub cut_down: u32,
+    /// The furthest any device's clock got from the others during the turn: an effect
+    /// that runs slow on a device shows up here.
+    pub out_of_step_ms: i64,
+}
+
+/// The effect on every device now, and how its turn is going.
+struct Turn {
+    effect: String,
+    start: (u32, u32),
+    out_of_step_ms: i64,
+}
+
+/// How far the device furthest out of step is from the others' middle, in ms.
+fn out_of_step(diag: &crate::engine::Diagnostics) -> i64 {
+    let mut drifts: Vec<i64> = diag.devices.iter().filter_map(|d| d.drift_ms).collect();
+    if drifts.len() < 2 {
+        return 0;
+    }
+    drifts.sort_unstable();
+    let middle = drifts[drifts.len() / 2];
+    drifts.iter().map(|d| (d - middle).abs()).max().unwrap_or(0)
 }
 
 fn effect_name(effect: &Effect) -> String {
@@ -148,8 +169,13 @@ fn upload_totals(engine: &Engine) -> (u32, u32) {
         .fold((0, 0), |(u, m), d| (u + d.uploads, m + d.missed))
 }
 
-fn close_turn(engine: &Engine, turn: Option<(String, (u32, u32))>, into: &mut Vec<EffectTurn>) {
-    let Some((effect, (uploads0, missed0))) = turn else {
+fn close_turn(engine: &Engine, turn: Option<Turn>, into: &mut Vec<EffectTurn>) {
+    let Some(Turn {
+        effect,
+        start: (uploads0, missed0),
+        out_of_step_ms,
+    }) = turn
+    else {
         return;
     };
     let diag = engine.diagnostics();
@@ -163,6 +189,7 @@ fn close_turn(engine: &Engine, turn: Option<(String, (u32, u32))>, into: &mut Ve
             .iter()
             .filter(|d| d.wireless && d.shrink > 0)
             .count() as u32,
+        out_of_step_ms,
     });
 }
 
@@ -230,13 +257,17 @@ impl TestRun {
                 for (index, phase) in phases.iter().enumerate() {
                     let switch = (plan == Plan::Switching)
                         .then_some((&*openrgb, &mut effects as &mut dyn Iterator<Item = Effect>));
-                    let Some(result) = run.phase(&engine, index, *phase, switch) else { break };
+                    let (result, stopped) = run.phase(&engine, index, *phase, switch);
                     info!(
                         "Wireless test {}: {} replies, {} broken, {} uploads, {} not confirmed, fans swung {:.1}%",
                         result.name, result.replies, result.broken, result.uploads, result.unconfirmed, result.fan_swing_pct
                     );
                     run.state.lock().results.push(result);
                     let _ = std::fs::write(&out, report(&run.state.lock().results));
+                    if stopped {
+                        info!("Wireless test run stopped part way");
+                        break;
+                    }
                 }
                 restore();
                 if plan == Plan::Switching {
@@ -258,7 +289,7 @@ impl TestRun {
         index: usize,
         phase: Phase,
         mut switch: Option<(&OpenRgb, &mut dyn Iterator<Item = Effect>)>,
-    ) -> Option<PhaseResult> {
+    ) -> (PhaseResult, bool) {
         let t = tuning();
         t.set_pwm_keepalive(phase.pwm);
         t.set_poll(phase.poll);
@@ -269,13 +300,15 @@ impl TestRun {
         let mut last_relight = Instant::now() - RELIGHT_EVERY;
         let mut last_sample = Instant::now() - SAMPLE_EVERY;
         let mut by_effect = Vec::new();
-        let mut turn: Option<(String, (u32, u32))> = None;
+        let mut turn: Option<Turn> = None;
+        let mut stopped = false;
         // each fan's RPM readings, by device and fan
         let mut rpms: std::collections::BTreeMap<(String, usize), Vec<u16>> = Default::default();
         while started.elapsed() < PHASE {
+            // a stopped run keeps what this phase measured so far
             if self.stop.load(Ordering::Acquire) {
-                tuning::stop_recording();
-                return None;
+                stopped = true;
+                break;
             }
             {
                 let mut state = self.state.lock();
@@ -289,7 +322,11 @@ impl TestRun {
                         close_turn(engine, turn.take(), &mut by_effect);
                         let name = effect_name(&effect);
                         info!("Wireless test: every device to {name}");
-                        turn = Some((name, upload_totals(engine)));
+                        turn = Some(Turn {
+                            effect: name,
+                            start: upload_totals(engine),
+                            out_of_step_ms: 0,
+                        });
                         if let Err(e) = crate::lights::set_all(engine, openrgb, effect, false, true)
                         {
                             tracing::warn!("Wireless test: switching effect: {e:#}");
@@ -304,7 +341,11 @@ impl TestRun {
                 _ => {}
             }
             if last_sample.elapsed() >= SAMPLE_EVERY {
-                for d in engine.diagnostics().devices {
+                let diag = engine.diagnostics();
+                if let Some(turn) = turn.as_mut() {
+                    turn.out_of_step_ms = turn.out_of_step_ms.max(out_of_step(&diag));
+                }
+                for d in diag.devices {
                     for (fan, rpm) in d.rpm.iter().enumerate() {
                         if *rpm > 0 {
                             rpms.entry((d.id.clone(), fan)).or_default().push(*rpm);
@@ -327,8 +368,12 @@ impl TestRun {
                 .map_or((0, 0), |r| (r.replies_ok, r.replies_broken))
         };
         let ((ok0, bad0), (ok1, bad1)) = (link(&before), link(&after));
-        Some(PhaseResult {
-            name: phase.name,
+        let result = PhaseResult {
+            name: if stopped {
+                "Stopped part way"
+            } else {
+                phase.name
+            },
             replies: (ok1 + bad1).saturating_sub(ok0 + bad0),
             broken: bad1.saturating_sub(bad0),
             uploads: sum(&after, |d| d.uploads).saturating_sub(sum(&before, |d| d.uploads)),
@@ -339,7 +384,8 @@ impl TestRun {
                 .into_iter()
                 .map(|r| (r.condition, r.replies, r.broken))
                 .collect(),
-        })
+        };
+        (result, stopped)
     }
 }
 
@@ -362,6 +408,26 @@ fn put_lighting_back(engine: &Engine, openrgb: &OpenRgb) {
         engine.reload_lighting();
         crate::lights::sync_openrgb_effects(engine, openrgb);
         info!("Wireless test: lighting put back as it was");
+    }
+}
+
+/// At start: a switching run that never finished (RGBable closed or crashed part way)
+/// left its saved lighting behind, so put it back before anything is shown.
+pub fn recover(engine: &Engine) {
+    let back = engine.update_config(|c| {
+        let saved = c
+            .lighting_profiles
+            .iter()
+            .find(|p| p.name == SAVED_PROFILE)
+            .cloned();
+        if let Some(saved) = &saved {
+            crate::lighting_profiles::apply(c, saved);
+            c.lighting_profiles.retain(|p| p.name != SAVED_PROFILE);
+        }
+        saved.is_some()
+    });
+    if back {
+        info!("A wireless test run didn't finish; put the lighting back as it was before it");
     }
 }
 
@@ -441,8 +507,8 @@ fn report(results: &[PhaseResult]) -> String {
         out.push_str("\nBy effect (all phases)\n");
         let _ = writeln!(
             out,
-            "  {:<24} {:>6} {:>8} {:>12} {:>16}",
-            "Effect", "Turns", "Uploads", "Unconfirmed", "Left cut down"
+            "  {:<24} {:>6} {:>8} {:>12} {:>16} {:>20}",
+            "Effect", "Turns", "Uploads", "Unconfirmed", "Left cut down", "Most out of step"
         );
         let mut names: Vec<&str> = turns.iter().map(|t| t.effect.as_str()).collect();
         names.sort_unstable();
@@ -452,11 +518,12 @@ fn report(results: &[PhaseResult]) -> String {
             let sum = |f: fn(&EffectTurn) -> u32| mine.iter().map(|t| f(t)).sum::<u32>();
             let _ = writeln!(
                 out,
-                "  {name:<24} {:>6} {:>8} {:>12} {:>16}",
+                "  {name:<24} {:>6} {:>8} {:>12} {:>16} {:>17} ms",
                 mine.len(),
                 sum(|t| t.uploads),
                 sum(|t| t.unconfirmed),
-                sum(|t| t.cut_down)
+                sum(|t| t.cut_down),
+                mine.iter().map(|t| t.out_of_step_ms).max().unwrap_or(0)
             );
         }
     }

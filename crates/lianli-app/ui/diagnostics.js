@@ -211,3 +211,39 @@ document.addEventListener("page-changed", (e) => {
 });
 
 $("#diag-show-log").addEventListener("click", () => call("show_log"));
+
+// ------------------------------------------------------------- test-run banner
+// Shown on every page while a test run goes, since changing lighting by hand then would
+// skew its results.
+const testBanner = el("div", { class: "test-banner", hidden: "" }, [
+  el("span", { class: "test-banner-text" }),
+  el("button", { class: "btn", onclick: () => showPage("diagnostics") }, "View"),
+  el("button", {
+    class: "btn",
+    onclick: async () => {
+      try {
+        renderRun(await invoke("stop_test_run"));
+      } catch {}
+      checkTestBanner();
+    },
+  }, "Stop test"),
+]);
+document.querySelector("main").prepend(testBanner);
+
+async function checkTestBanner() {
+  let v;
+  try {
+    v = await invoke("test_run");
+  } catch {
+    testBanner.hidden = true;
+    return;
+  }
+  testBanner.hidden = !v.running;
+  if (v.running) {
+    const m = Math.ceil(v.phase_left_s / 60);
+    testBanner.querySelector(".test-banner-text").textContent =
+      `A wireless test is running (phase ${v.phase_index + 1} of ${v.phases}, ${m} min left in it). Changing lighting now will skew its results; stopping keeps what it has measured and puts your lighting back.`;
+  }
+}
+checkTestBanner();
+setInterval(checkTestBanner, 5000);

@@ -2078,6 +2078,7 @@ fn main() {
     info!("RGBable starting, data in {}", dir.display());
     let engine = Engine::new(config_path);
     standby::restore(&engine);
+    radio_test::recover(&engine);
     render::WARMTH.store(engine.config().warmth, std::sync::atomic::Ordering::Relaxed);
     render::LOCK_LOOPS.store(
         engine.config().lock_loops,
