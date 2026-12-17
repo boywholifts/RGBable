@@ -819,3 +819,8 @@ button, select, input, textarea { font-family: inherit; }
 .test-banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius); background: rgba(224, 176, 64, .12); border: 1px solid rgba(224, 176, 64, .45); font-size: 13px; }
 .test-banner[hidden] { display: none; }
 .test-banner-text { flex: 1; }
+.missing-banner { background: rgba(255, 77, 109, .12); border-color: rgba(255, 77, 109, .5); }
+.diag-events { list-style: none; padding: 0; margin: 12px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.diag-events li { padding: 3px 0; white-space: pre; }
+.diag-events li.bad { color: var(--danger); }
+.diag-events li.ok { color: var(--ok); }

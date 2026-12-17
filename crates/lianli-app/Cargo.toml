@@ -20,6 +20,7 @@ lianli-transport = { path = "../lianli-transport" }
 hidapi = { workspace = true }
 tauri = { workspace = true, features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-dialog = { workspace = true }
+tauri-plugin-notification = { workspace = true }
 tauri-plugin-single-instance = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }

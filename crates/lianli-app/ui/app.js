@@ -345,6 +345,7 @@ async function refresh() {
     $("#data-dir").textContent = o.data_dir;
     $("#update-channel").value = o.update_channel;
     $("#update-auto").checked = o.auto_update;
+    if ($("#diag-notify")) $("#diag-notify").checked = o.notify_missing;
   }
   renderStartupProfile(o);
 }

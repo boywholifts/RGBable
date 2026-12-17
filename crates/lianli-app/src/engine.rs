@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 
 pub const RING_ID: &str = "oled-ring";
@@ -75,6 +75,9 @@ pub struct Config {
     /// time, so this is applied again after it connects.
     #[serde(default)]
     pub wireless_channel: Option<u8>,
+    /// A Windows notification when a wireless device goes missing or comes back.
+    #[serde(default = "yes")]
+    pub notify_missing: bool,
     #[serde(default)]
     pub groups: Vec<GroupConfig>,
     #[serde(default)]
@@ -419,6 +422,10 @@ pub struct Diagnostics {
     pub devices: Vec<DeviceDiag>,
     /// Devices the receiver hears that belong to another receiver.
     pub nearby: Vec<NearbyDiag>,
+    /// Every wireless device we know of: heard now or missing, and how often it dropped.
+    pub presence: Vec<PresenceDiag>,
+    /// Devices going missing and coming back, newest first.
+    pub presence_events: Vec<PresenceEvent>,
 }
 
 #[derive(Serialize)]
@@ -467,6 +474,71 @@ pub struct NearbyDiag {
     pub mac: String,
     pub channel: u8,
     pub heard_ms: u64,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A device counts as missing after the receiver hasn't heard it for this long.
+const MISSING_AFTER: Duration = Duration::from_secs(30);
+const PRESENCE_EVENTS: usize = 100;
+
+#[derive(Default)]
+struct Presence {
+    devices: BTreeMap<String, Seen>,
+    events: std::collections::VecDeque<PresenceEvent>,
+}
+
+#[derive(Clone)]
+struct Seen {
+    name: String,
+    last_heard: Option<Instant>,
+    missing: bool,
+    drops: u32,
+    last_drop: Option<SystemTime>,
+}
+
+/// A device going missing or coming back, for the diagnostics history and notifications.
+#[derive(Clone, Serialize)]
+pub struct PresenceEvent {
+    pub id: String,
+    pub name: String,
+    pub missing: bool,
+    /// Milliseconds since 1970, for the page to show as a local time.
+    pub at_ms: u64,
+    /// When it went missing: how long it had been since it was last heard.
+    pub unheard_s: u64,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PresenceDiag {
+    pub id: String,
+    pub name: String,
+    pub missing: bool,
+    pub heard_ms: Option<u64>,
+    pub drops: u32,
+    pub last_drop_ms: Option<u64>,
+}
+
+fn epoch_ms(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn is_mac_id(id: &str) -> bool {
+    id.len() == 17
+        && id
+            .split(':')
+            .all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+#[test]
+fn only_mac_ids_count_as_wireless_devices() {
+    assert!(is_mac_id("70:88:e3:e5:66:e1"));
+    assert!(!is_mac_id("keyboard"));
+    assert!(!is_mac_id("70:88:e3:e5:66"));
 }
 
 fn mac_text(mac: &[u8; 6]) -> String {
@@ -605,6 +677,8 @@ pub struct Engine {
     hold_stored: AtomicBool,
     ring: RwLock<Option<Arc<Hs2OledLedController>>>,
     started: Instant,
+    /// When each wireless device was last heard and how often it dropped out.
+    presence: Mutex<Presence>,
     wired: RwLock<Vec<Arc<WiredPart>>>,
     aios: RwLock<Vec<Arc<HydroShiftLcdController>>>,
     controllers: RwLock<Vec<Arc<Controller>>>,
@@ -627,6 +701,7 @@ impl Engine {
             hold_stored: AtomicBool::new(false),
             ring: RwLock::new(None),
             started: Instant::now(),
+            presence: Mutex::default(),
             wired: RwLock::new(Vec::new()),
             aios: RwLock::new(Vec::new()),
             controllers: RwLock::new(Vec::new()),
@@ -641,6 +716,105 @@ impl Engine {
 
     pub fn config(&self) -> Config {
         self.config.lock().clone()
+    }
+
+    /// Notes which wireless devices the receiver can hear, and returns the ones that went
+    /// missing or came back since the last call. Called every few seconds.
+    pub fn track_presence(&self) -> Vec<PresenceEvent> {
+        let Some(wireless) = self.wireless() else {
+            return Vec::new();
+        };
+        let now = Instant::now();
+        let links = wireless.device_links();
+        let views = self.devices();
+        let config = self.config();
+        // every wireless device we know of: the ones heard now and the ones set up before
+        let mut known: Vec<String> = config
+            .devices
+            .keys()
+            .filter(|id| is_mac_id(id))
+            .cloned()
+            .collect();
+        for link in links.iter().filter(|l| l.ours) {
+            let id = mac_text(&link.mac);
+            if !known.contains(&id) {
+                known.push(id);
+            }
+        }
+        let mut presence = self.presence.lock();
+        let mut events = Vec::new();
+        for id in known {
+            let heard = links
+                .iter()
+                .find(|l| mac_text(&l.mac) == id)
+                .map(|l| now.checked_sub(l.heard_ago).unwrap_or(now));
+            let name = views
+                .iter()
+                .find(|v| v.id == id)
+                .map(|v| v.name.clone())
+                .or_else(|| config.devices.get(&id).and_then(|d| d.name.clone()))
+                .unwrap_or_else(|| format!("Wireless device {id}"));
+            let seen = presence.devices.entry(id.clone()).or_insert(Seen {
+                name: name.clone(),
+                last_heard: None,
+                missing: false,
+                drops: 0,
+                last_drop: None,
+            });
+            seen.name = name;
+            if heard.is_some() {
+                seen.last_heard = heard;
+            }
+            // a device never heard this session counts from when RGBable started
+            let since = seen.last_heard.unwrap_or(self.started);
+            let missing = now.duration_since(since) > MISSING_AFTER;
+            if missing != seen.missing {
+                seen.missing = missing;
+                if missing {
+                    seen.drops += 1;
+                    seen.last_drop = Some(SystemTime::now());
+                }
+                events.push(PresenceEvent {
+                    id: id.clone(),
+                    name: seen.name.clone(),
+                    missing,
+                    at_ms: epoch_ms(SystemTime::now()),
+                    unheard_s: now.duration_since(since).as_secs(),
+                });
+            }
+        }
+        for event in &events {
+            if event.missing {
+                warn!(
+                    "{} ({}) went missing: not heard for {} s",
+                    event.name, event.id, event.unheard_s
+                );
+            } else {
+                info!("{} ({}) is back", event.name, event.id);
+            }
+            presence.events.push_back(event.clone());
+            if presence.events.len() > PRESENCE_EVENTS {
+                presence.events.pop_front();
+            }
+        }
+        events
+    }
+
+    fn presence_diag(&self) -> (Vec<PresenceDiag>, Vec<PresenceEvent>) {
+        let presence = self.presence.lock();
+        let devices = presence
+            .devices
+            .iter()
+            .map(|(id, seen)| PresenceDiag {
+                id: id.clone(),
+                name: seen.name.clone(),
+                missing: seen.missing,
+                heard_ms: seen.last_heard.map(|t| t.elapsed().as_millis() as u64),
+                drops: seen.drops,
+                last_drop_ms: seen.last_drop.map(epoch_ms),
+            })
+            .collect();
+        (devices, presence.events.iter().rev().cloned().collect())
     }
 
     /// A live picture of the receiver, the devices and how their lighting is landing, for
@@ -716,6 +890,7 @@ impl Engine {
                 heard_ms: ms(l.heard_ago),
             })
             .collect();
+        let (presence, presence_events) = self.presence_diag();
         Diagnostics {
             version: env!("CARGO_PKG_VERSION"),
             uptime_s: self.started.elapsed().as_secs(),
@@ -724,6 +899,8 @@ impl Engine {
             receiver,
             devices,
             nearby,
+            presence,
+            presence_events,
         }
     }
 
@@ -1740,6 +1917,11 @@ impl Engine {
     /// The receiver, once connected.
     pub fn wireless(&self) -> Option<Arc<WirelessController>> {
         self.wireless.read().clone()
+    }
+
+    pub fn set_notify_missing(&self, on: bool) {
+        self.config.lock().notify_missing = on;
+        self.save_config();
     }
 
     pub fn set_wireless_channel(&self, channel: Option<u8>) {

@@ -397,6 +397,18 @@
           <tbody id="run-rows"></tbody>
         </table>
       </div>
+      <div class="card diag-card">
+        <div class="section-head">
+          <div class="card-title">Device history</div>
+          <label class="setting check"><input type="checkbox" id="diag-notify" /> Notify me when a device goes missing</label>
+        </div>
+        <p class="muted small">A device counts as missing once the receiver hasn't heard it for 30 seconds. A missing device keeps playing its last effect but won't take changes; if one stays missing, switching the PSU off for 10 seconds resets it.</p>
+        <table class="diag-table">
+          <thead><tr><th>Device</th><th>Now</th><th>Last heard</th><th>Dropped out</th><th>Last drop</th></tr></thead>
+          <tbody id="diag-presence"></tbody>
+        </table>
+        <ul class="diag-events" id="diag-events"></ul>
+      </div>
       <div class="card diag-card" id="diag-nearby-card" hidden>
         <div class="card-title">Nearby devices on another receiver</div>
         <p class="muted small">The receiver hears these but they belong to someone else's receiver, such as another PC in the room.</p>

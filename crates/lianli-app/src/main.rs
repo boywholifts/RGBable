@@ -66,6 +66,7 @@ struct Overview {
     update: UpdateView,
     update_channel: Channel,
     auto_update: bool,
+    notify_missing: bool,
     manage_openrgb: bool,
     color_presets: Vec<String>,
     oled_match: Option<u8>,
@@ -272,6 +273,7 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         update: state.updater.view(),
         update_channel: config.update_channel,
         auto_update: config.auto_update,
+        notify_missing: config.notify_missing,
         manage_openrgb: config.manage_openrgb,
         color_presets: config.color_presets.clone(),
         oled_match: config.oled_match,
@@ -1777,6 +1779,41 @@ async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<()
     Ok(())
 }
 
+/// Every few seconds: which wireless devices the receiver can hear, with a Windows
+/// notification when one goes missing or comes back (a device whose radio locks up keeps
+/// playing its stored effect, so it isn't obvious by eye).
+fn watch_presence(app: tauri::AppHandle, engine: Arc<Engine>) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = std::thread::Builder::new().name("presence".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let events = engine.track_presence();
+        if events.is_empty() || !engine.config().notify_missing {
+            continue;
+        }
+        for event in events {
+            let (title, body) = if event.missing {
+                (
+                    format!("{} went missing", event.name),
+                    format!(
+                        "The receiver hasn't heard it for {} s. It keeps its last effect but won't take changes. If it stays missing, switch the PSU off for 10 seconds to reset it.",
+                        event.unheard_s
+                    ),
+                )
+            } else {
+                (format!("{} is back", event.name), "The receiver can hear it again.".to_string())
+            };
+            if let Err(e) = app.notification().builder().title(title).body(body).show() {
+                tracing::warn!("notification: {e:#}");
+            }
+        }
+    });
+}
+
+#[tauri::command]
+fn set_notify_missing(state: State<'_, AppState>, on: bool) {
+    state.engine.set_notify_missing(on);
+}
+
 fn auto_install(updater: &Updater) {
     let setup = match updater.download() {
         Ok(setup) => setup,
@@ -2148,6 +2185,7 @@ fn main() {
             },
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState {
             engine,
             openrgb,
@@ -2165,6 +2203,7 @@ fn main() {
             start_test_run,
             stop_test_run,
             set_auto_update,
+            set_notify_missing,
             set_color,
             set_all,
             rename,
@@ -2273,6 +2312,7 @@ fn main() {
                 allow_preview(app.handle(), file);
             }
             handle_args(app.handle(), &startup_engine, &startup_args);
+            watch_presence(app.handle().clone(), startup_engine.clone());
             remote::apply(app.handle());
             let show = MenuItem::with_id(app, "show", "Open RGBable", true, None::<&str>)?;
             let quit = MenuItem::with_id(

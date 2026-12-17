@@ -179,6 +179,29 @@ $("#run-toggle").addEventListener("click", async () => {
   } catch {}
 });
 
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function renderPresence(data) {
+  $("#diag-presence").replaceChildren(
+    ...data.presence.map((p) =>
+      el("tr", {}, [
+        el("td", {}, [el("div", { class: "diag-name" }, p.name), el("div", { class: "diag-sub" }, p.id)]),
+        el("td", { class: p.missing ? "bad" : "ok" }, p.missing ? "Missing" : "Heard"),
+        el("td", {}, ago(p.heard_ms)),
+        el("td", { class: p.drops ? "warn" : "" }, p.drops ? plural(p.drops, "time") : "Never"),
+        el("td", {}, p.last_drop_ms ? clock(p.last_drop_ms) : "—"),
+      ]),
+    ),
+  );
+  $("#diag-events").replaceChildren(
+    ...data.presence_events.slice(0, 20).map((e) =>
+      el("li", { class: e.missing ? "bad" : "ok" }, `${clock(e.at_ms)}  ${e.name} ${e.missing ? `went missing (not heard for ${e.unheard_s} s)` : "came back"}`),
+    ),
+  );
+}
+
+$("#diag-notify").addEventListener("change", (e) => call("set_notify_missing", { on: e.target.checked }));
+
 async function refreshDiagnostics() {
   let data;
   try {
@@ -197,6 +220,7 @@ async function refreshDiagnostics() {
   }
   diag.last = r;
   renderDiagnostics(data);
+  renderPresence(data);
   drawReplies($("#diag-replies"));
   invoke("radio_tests").then(renderTests, () => ($("#diag-tests").hidden = true));
   invoke("test_run").then(renderRun, () => {});
@@ -247,3 +271,28 @@ async function checkTestBanner() {
 }
 checkTestBanner();
 setInterval(checkTestBanner, 5000);
+
+// ------------------------------------------------------------- missing-device banner
+const missingBanner = el("div", { class: "test-banner missing-banner", hidden: "" }, [
+  el("span", { class: "test-banner-text" }),
+  el("button", { class: "btn", onclick: () => showPage("diagnostics") }, "View"),
+]);
+document.querySelector("main").prepend(missingBanner);
+
+async function checkMissing() {
+  let data;
+  try {
+    data = await invoke("diagnostics");
+  } catch {
+    return;
+  }
+  const gone = data.presence.filter((p) => p.missing);
+  missingBanner.hidden = !gone.length;
+  if (gone.length) {
+    missingBanner.querySelector(".test-banner-text").textContent =
+      gone.map((p) => `${p.name} is missing (last heard ${ago(p.heard_ms)})`).join(" · ") +
+      ". It keeps its last effect but won't take changes; if it stays missing, switch the PSU off for 10 seconds.";
+  }
+}
+checkMissing();
+setInterval(checkMissing, 10000);
