@@ -333,7 +333,7 @@ fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         set_radio_tests [] { pwm_keepalive_ms: Option<u64>, poll_ms: Option<u64>, hold: Option<bool> } val;
         radio_recording [] { start: bool } val;
         test_run [state] {} val;
-        start_test_run [state] {} val;
+        start_test_run [state] { plan: Option<crate::radio_test::Plan> } val;
         stop_test_run [state] {} val;
         set_across [state] { id: String, across: bool } res;
         set_reverse [state] { id: String, reverse: bool } res;

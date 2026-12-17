@@ -2,7 +2,9 @@
 //! radio recording running, and writes what it found to radio-tests.txt beside the log, so
 //! a change to the traffic can be judged on real hardware with nobody at the PC.
 
+use crate::effects::{Effect, EffectKind};
 use crate::engine::Engine;
+use crate::openrgb::OpenRgb;
 use lianli_devices::wireless::tuning::{self, tuning, DEFAULT_POLL, DEFAULT_PWM_KEEPALIVE};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -43,9 +45,65 @@ const CANDIDATE: Phase = Phase {
 
 /// Normal and the candidate taking turns, so a change in the room over the run (the
 /// first run's two baselines differed fivefold) hits both alike.
-const PHASES: [Phase; 8] = [
+const STEADY: [Phase; 8] = [
     NORMAL, CANDIDATE, NORMAL, CANDIDATE, NORMAL, CANDIDATE, NORMAL, CANDIDATE,
 ];
+const SWITCHING: [Phase; 6] = [NORMAL, CANDIDATE, NORMAL, CANDIDATE, NORMAL, CANDIDATE];
+
+/// Which test run: the same lighting re-sent, or a new effect every 90 seconds.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, Serialize, Default, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Plan {
+    #[default]
+    Steady,
+    Switching,
+}
+
+impl Plan {
+    fn phases(self) -> &'static [Phase] {
+        match self {
+            Plan::Steady => &STEADY,
+            Plan::Switching => &SWITCHING,
+        }
+    }
+}
+
+const SWITCH_EVERY: Duration = Duration::from_secs(90);
+/// The name the lighting from before a switching run is saved under, so it can be put
+/// back by hand if RGBable stops part way.
+pub const SAVED_PROFILE: &str = "Before wireless test";
+
+/// A spread of effects for the switching run: RGBable's own and Lian Li's, small uploads
+/// and large, the ones with their own Strimer versions, and some that fill a device.
+fn switching_effects() -> Vec<Effect> {
+    let purple = [160, 60, 255];
+    let cyan = [0, 220, 255];
+    let pink = [255, 40, 160];
+    let effect = |kind, colors: &[[u8; 3]]| Effect {
+        kind,
+        colors: colors.to_vec(),
+        ..Effect::default()
+    };
+    let lianli = |mode| Effect {
+        kind: EffectKind::Lianli,
+        mode: Some(mode),
+        colors: vec![purple, cyan],
+        ..Effect::default()
+    };
+    use lianli_shared::rgb::RgbMode;
+    vec![
+        effect(EffectKind::Rainbow, &[]),
+        effect(EffectKind::Meteor, &[purple, cyan]),
+        effect(EffectKind::Drizzle, &[cyan, pink, purple]),
+        effect(EffectKind::Breathing, &[pink]),
+        effect(EffectKind::Twinkle, &[[255, 255, 255], cyan]),
+        effect(EffectKind::Ripple, &[purple, cyan, pink]),
+        lianli(RgbMode::Hourglass),
+        effect(EffectKind::Runway, &[purple, cyan]),
+        effect(EffectKind::Wave, &[cyan, purple]),
+        effect(EffectKind::Static, &[purple]),
+    ]
+}
 
 #[derive(Clone, Serialize, Default)]
 pub struct PhaseResult {
@@ -89,23 +147,41 @@ impl TestRun {
         self.stop.store(true, Ordering::Release);
     }
 
-    pub fn start(self: &Arc<Self>, engine: Arc<Engine>, out: PathBuf) -> bool {
+    pub fn start(
+        self: &Arc<Self>,
+        engine: Arc<Engine>,
+        openrgb: Arc<OpenRgb>,
+        plan: Plan,
+        out: PathBuf,
+    ) -> bool {
         if self.running.swap(true, Ordering::AcqRel) {
             return false;
+        }
+        let phases = plan.phases();
+        // a switching run changes everyone's lighting, so keep what was there to put back
+        if plan == Plan::Switching {
+            engine.update_config(|c| {
+                let saved = crate::lighting_profiles::capture(c, SAVED_PROFILE);
+                c.lighting_profiles.retain(|p| p.name != SAVED_PROFILE);
+                c.lighting_profiles.push(saved);
+            });
         }
         self.stop.store(false, Ordering::Release);
         *self.state.lock() = TestRunView {
             running: true,
-            phases: PHASES.len(),
+            phases: phases.len(),
             ..Default::default()
         };
         let run = self.clone();
         std::thread::Builder::new()
             .name("radio-test".into())
             .spawn(move || {
-                info!("Wireless test run started: {} phases of {} min", PHASES.len(), PHASE.as_secs() / 60);
-                for (index, phase) in PHASES.iter().enumerate() {
-                    let Some(result) = run.phase(&engine, index, *phase) else { break };
+                info!("Wireless test run ({plan:?}) started: {} phases of {} min", phases.len(), PHASE.as_secs() / 60);
+                let mut effects = switching_effects().into_iter().cycle();
+                for (index, phase) in phases.iter().enumerate() {
+                    let switch = (plan == Plan::Switching)
+                        .then_some((&*openrgb, &mut effects as &mut dyn Iterator<Item = Effect>));
+                    let Some(result) = run.phase(&engine, index, *phase, switch) else { break };
                     info!(
                         "Wireless test {}: {} replies, {} broken, {} uploads, {} not confirmed, fans swung {:.1}%",
                         result.name, result.replies, result.broken, result.uploads, result.unconfirmed, result.fan_swing_pct
@@ -114,6 +190,9 @@ impl TestRun {
                     let _ = std::fs::write(&out, report(&run.state.lock().results));
                 }
                 restore();
+                if plan == Plan::Switching {
+                    put_lighting_back(&engine, &openrgb);
+                }
                 let mut state = run.state.lock();
                 state.running = false;
                 state.phase = None;
@@ -124,7 +203,13 @@ impl TestRun {
             .is_ok()
     }
 
-    fn phase(&self, engine: &Engine, index: usize, phase: Phase) -> Option<PhaseResult> {
+    fn phase(
+        &self,
+        engine: &Engine,
+        index: usize,
+        phase: Phase,
+        mut switch: Option<(&OpenRgb, &mut dyn Iterator<Item = Effect>)>,
+    ) -> Option<PhaseResult> {
         let t = tuning();
         t.set_pwm_keepalive(phase.pwm);
         t.set_poll(phase.poll);
@@ -147,9 +232,21 @@ impl TestRun {
                 state.phase_index = index;
                 state.phase_left_s = PHASE.saturating_sub(started.elapsed()).as_secs();
             }
-            if last_relight.elapsed() >= RELIGHT_EVERY {
-                engine.relight_all();
-                last_relight = Instant::now();
+            match switch.as_mut() {
+                Some((openrgb, effects)) if last_relight.elapsed() >= SWITCH_EVERY => {
+                    if let Some(effect) = effects.next() {
+                        if let Err(e) = crate::lights::set_all(engine, openrgb, effect, false, true)
+                        {
+                            tracing::warn!("Wireless test: switching effect: {e:#}");
+                        }
+                    }
+                    last_relight = Instant::now();
+                }
+                None if last_relight.elapsed() >= RELIGHT_EVERY => {
+                    engine.relight_all();
+                    last_relight = Instant::now();
+                }
+                _ => {}
             }
             if last_sample.elapsed() >= SAMPLE_EVERY {
                 for d in engine.diagnostics().devices {
@@ -186,6 +283,28 @@ impl TestRun {
                 .map(|r| (r.condition, r.replies, r.broken))
                 .collect(),
         })
+    }
+}
+
+/// Puts back the lighting saved before a switching run.
+fn put_lighting_back(engine: &Engine, openrgb: &OpenRgb) {
+    let back = engine.update_config(|c| {
+        let saved = c
+            .lighting_profiles
+            .iter()
+            .find(|p| p.name == SAVED_PROFILE)
+            .cloned();
+        if let Some(saved) = &saved {
+            crate::lighting_profiles::apply(c, saved);
+            c.lighting_profiles.retain(|p| p.name != SAVED_PROFILE);
+        }
+        saved.is_some()
+    });
+    if back {
+        crate::render::restart_clock(1500);
+        engine.reload_lighting();
+        crate::lights::sync_openrgb_effects(engine, openrgb);
+        info!("Wireless test: lighting put back as it was");
     }
 }
 

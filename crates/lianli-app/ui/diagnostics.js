@@ -152,6 +152,7 @@ $("#rec-toggle").addEventListener("click", async () => {
 
 function renderRun(v) {
   $("#run-toggle").textContent = v.running ? "Stop test run" : "Run all tests";
+  $("#run-plan").disabled = v.running;
   if (v.running) {
     const m = Math.ceil(v.phase_left_s / 60);
     $("#run-status").textContent = `Running phase ${v.phase_index + 1} of ${v.phases}: ${v.phase} (${m} min left in it).`;
@@ -174,7 +175,7 @@ function renderRun(v) {
 $("#run-toggle").addEventListener("click", async () => {
   try {
     const now = await invoke("test_run");
-    renderRun(await invoke(now.running ? "stop_test_run" : "start_test_run"));
+    renderRun(await invoke(now.running ? "stop_test_run" : "start_test_run", now.running ? {} : { plan: $("#run-plan").value }));
   } catch {}
 });
 

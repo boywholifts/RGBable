@@ -198,10 +198,16 @@ fn test_run(state: State<'_, AppState>) -> radio_test::TestRunView {
 }
 
 #[tauri::command]
-fn start_test_run(state: State<'_, AppState>) -> radio_test::TestRunView {
-    state
-        .test_run
-        .start(state.engine.clone(), data_dir().join("radio-tests.txt"));
+fn start_test_run(
+    state: State<'_, AppState>,
+    plan: Option<radio_test::Plan>,
+) -> radio_test::TestRunView {
+    state.test_run.start(
+        state.engine.clone(),
+        state.openrgb.clone(),
+        plan.unwrap_or_default(),
+        data_dir().join("radio-tests.txt"),
+    );
     state.test_run.view()
 }
 
