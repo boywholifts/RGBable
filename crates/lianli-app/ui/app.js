@@ -388,6 +388,14 @@ $("#lock-loops").addEventListener("change", (e) => invoke("set_lock_loops", { en
 function renderStartupProfile(o) {
   const select = $("#startup-profile");
   const names = (o.lighting_profiles || []).map((p) => p.name);
+  const s = o.startup_saved;
+  $("#startup-saved").textContent = !s
+    ? ""
+    : s.missed.length
+      ? `Saved ${s.what} on ${s.saved} of ${s.total} devices at ${new Date(s.at_ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}; ${s.missed.join(", ")} didn't take it.`
+      : `Saved ${s.what} on all ${s.total} devices at ${new Date(s.at_ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+  $("#startup-saved").className = "muted small" + (s && s.missed.length ? " warn-text" : "");
+  $("#startup-resave").hidden = !(o.startup_profile || o.startup_dark);
   const key = JSON.stringify([names, o.startup_profile, o.startup_dark, o.startup_profile_when_locked]);
   if (select.dataset.key === key) return;
   select.dataset.key = key;
@@ -411,9 +419,12 @@ function saveStartupProfile(note) {
 }
 
 $("#startup-profile").addEventListener("change", (e) =>
-  saveStartupProfile(e.target.value === DARK_AT_STARTUP ? "Dark until you sign in" : e.target.value ? `${e.target.value} at startup` : "No startup lighting"));
+  saveStartupProfile(e.target.value === DARK_AT_STARTUP ? "Dark until you sign in: saving it to your devices, they'll show it for a few seconds" : e.target.value ? `Saving ${e.target.value} to your devices: they'll show it for a few seconds` : "No startup lighting"));
 $("#startup-locked").addEventListener("change", (e) =>
   saveStartupProfile(e.target.checked ? "Shown while locked too" : "Only shown while the PC is off"));
+
+$("#startup-resave").addEventListener("click", () =>
+  call("resave_startup_lighting", {}, "Saving the startup lighting again: your devices will show it for a few seconds"));
 
 let powerOnMode = "plain";
 document.querySelectorAll("#power-on-mode button").forEach((b) =>

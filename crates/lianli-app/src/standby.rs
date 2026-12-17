@@ -1,21 +1,30 @@
 //! Startup lighting: what the PC shows while it's off (and, if chosen, locked), either a
-//! lighting profile or everything dark. When Windows asks to shut down or restart, it goes
-//! onto the devices: the Lian Li wireless devices keep their last effect through a power
-//! cycle, and on a restart every other device keeps its last frame, so it's what the build
-//! boots with. When RGBable starts after sign-in, or the PC is unlocked, the lighting from
-//! before comes back.
+//! lighting profile or everything dark. The Lian Li wireless devices keep a stored effect
+//! through a power cycle, so it's saved to them when it's chosen or changed: they show it
+//! for a few seconds while it saves, then go back to the lighting from before, and their
+//! everyday lighting isn't saved over it. Nothing happens at shutdown, which used to hold
+//! Windows up while every device took the profile.
 
 use crate::engine::Engine;
 use crate::lighting_profiles;
 use crate::openrgb::OpenRgb;
 use crate::{lights, render};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::info;
 
-#[cfg_attr(not(windows), allow(dead_code))]
-/// How long shutdown waits for the wireless devices to confirm the profile.
-const CONFIRM_WAIT: Duration = Duration::from_secs(8);
+/// How long a save waits for every wireless device to take the startup lighting: with
+/// no shutdown waiting on it, long enough for each to land one at a time, with retries.
+const CONFIRM_WAIT: Duration = Duration::from_secs(40);
+
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Windows has started shutting down or restarting: RGBable starts nothing new (OpenRGB,
+/// helpers), as Windows lists anything started then as holding it up.
+pub fn shutting_down() -> bool {
+    SHUTTING_DOWN.load(Ordering::Relaxed)
+}
 
 /// Whether there's startup lighting to put on.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -23,10 +32,10 @@ pub fn wanted(config: &crate::engine::Config) -> bool {
     config.startup_dark || config.startup_profile.is_some()
 }
 
-/// Puts the startup lighting on, keeping the lighting from before. Returns once the
-/// wireless devices have it, so the PC can switch off.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn enter(engine: &Engine, openrgb: &OpenRgb, why: &str) {
+/// Puts the startup lighting on, keeping the lighting from before, and stores it on the
+/// wireless devices. Returns the devices that didn't take it, or None if there was
+/// nothing to put on.
+pub fn enter(engine: &Engine, openrgb: &OpenRgb, why: &str) -> Option<(String, Vec<String>)> {
     let applied = engine.update_config(|c| {
         if c.before_standby.is_some() {
             return None;
@@ -54,33 +63,54 @@ pub fn enter(engine: &Engine, openrgb: &OpenRgb, why: &str) {
             }
         }
     });
-    let Some(what) = applied else {
-        return;
-    };
+    let what = applied?;
     info!("{why}: showing {what}");
     relight(engine, openrgb);
-    engine.wait_for_lighting(CONFIRM_WAIT);
+    let missed = engine.wait_for_lighting(CONFIRM_WAIT);
     engine.store_wireless_lighting();
+    Some((what, missed))
 }
 
-/// At shutdown: the startup profile goes on just long enough for the wireless devices to
-/// store it for power-on, then everything goes dark until the PC is off.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn shut_down(engine: &Engine, openrgb: &OpenRgb) {
-    enter(engine, openrgb, "Windows is shutting down");
-    if engine.config().startup_dark {
+/// Saves the startup lighting to the wireless devices, then puts the lighting from
+/// before back on. Called when the startup lighting is chosen or its profile changes.
+pub fn save(engine: &Engine, openrgb: &OpenRgb) {
+    let config = engine.config();
+    engine.hold_stored_lighting(wanted(&config));
+    if !wanted(&config) {
+        engine.update_config(|c| c.startup_saved = None);
         return;
     }
-    engine.hold_stored_lighting(true);
-    engine.update_config(|c| c.all_off = true);
-    relight(engine, openrgb);
-    engine.wait_for_lighting(CONFIRM_WAIT);
+    // locked with the startup lighting on: it's already showing, so just store it
+    if config.before_standby.is_some() {
+        engine.store_wireless_lighting();
+        return;
+    }
+    let Some((what, missed)) = enter(engine, openrgb, "Saving the startup lighting") else {
+        return;
+    };
+    let total = engine.wireless_count();
+    let saved = crate::engine::StartupSaved {
+        what,
+        saved: total.saturating_sub(missed.len()),
+        total,
+        missed,
+        at_ms: crate::engine::now_ms(),
+    };
+    info!(
+        "startup lighting saved on {} of {} wireless devices",
+        saved.saved, saved.total
+    );
+    engine.update_config(|c| c.startup_saved = Some(saved));
+    if restore(engine) {
+        relight(engine, openrgb);
+    }
 }
 
 /// Puts back the lighting from before the startup profile went on.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn leave(engine: &Engine, openrgb: &OpenRgb) {
-    engine.hold_stored_lighting(false);
+    // with startup lighting set, the devices keep it stored rather than everyday lighting
+    engine.hold_stored_lighting(wanted(&engine.config()));
     if restore(engine) {
         info!("back from the startup profile");
         relight(engine, openrgb);
@@ -131,9 +161,6 @@ mod windows_watch {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::RemoteDesktop::{
         WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
-    };
-    use windows_sys::Win32::System::Shutdown::{
-        ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
@@ -192,28 +219,28 @@ mod windows_watch {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         };
         match msg {
-            // done when Windows asks rather than when it says the session is over: by then
-            // the app's own window has already shut RGBable down
+            // The startup lighting is already stored on the devices, so shutdown has nothing
+            // to wait for: RGBable only stops starting things Windows would list as open.
             WM_QUERYENDSESSION => {
-                if super::wanted(&engine.config()) {
-                    let reason = wide("Setting up your startup lighting");
-                    ShutdownBlockReasonCreate(hwnd, reason.as_ptr());
-                    super::shut_down(engine, openrgb);
-                    ShutdownBlockReasonDestroy(hwnd);
-                }
+                super::SHUTTING_DOWN.store(true, super::Ordering::Relaxed);
+                tracing::info!("Windows is shutting down");
                 1
             }
             WM_ENDSESSION => {
-                // the shutdown was called off (another app refused): back to the lighting
+                // the shutdown was called off (another app refused)
                 if wparam == 0 {
-                    super::leave(engine, openrgb);
+                    super::SHUTTING_DOWN.store(false, super::Ordering::Relaxed);
                 }
                 0
             }
             WM_WTSSESSION_CHANGE => {
                 match wparam as u32 {
                     WTS_SESSION_LOCK if engine.config().startup_profile_when_locked => {
-                        super::enter(engine, openrgb, "the PC is locked");
+                        // off the message loop: it waits for every device to take it
+                        let (engine, openrgb) = (engine.clone(), openrgb.clone());
+                        std::thread::spawn(move || {
+                            super::enter(&engine, &openrgb, "the PC is locked");
+                        });
                     }
                     WTS_SESSION_UNLOCK => super::leave(engine, openrgb),
                     _ => {}

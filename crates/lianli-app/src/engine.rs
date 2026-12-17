@@ -155,6 +155,9 @@ pub struct Config {
     /// Every light off from shutdown until sign-in, instead of a startup profile.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub startup_dark: bool,
+    /// How the last save of the startup lighting to the devices went.
+    #[serde(default)]
+    pub startup_saved: Option<StartupSaved>,
     /// Shows the startup profile while the PC is locked too, not only while it's off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub startup_profile_when_locked: bool,
@@ -474,6 +477,21 @@ pub struct NearbyDiag {
     pub mac: String,
     pub channel: u8,
     pub heard_ms: u64,
+}
+
+/// How the startup lighting's save to the devices went, shown in Settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StartupSaved {
+    pub what: String,
+    pub saved: usize,
+    pub total: usize,
+    /// Devices that didn't confirm it.
+    pub missed: Vec<String>,
+    pub at_ms: u64,
+}
+
+pub fn now_ms() -> u64 {
+    epoch_ms(SystemTime::now())
 }
 
 fn yes() -> bool {
@@ -1742,7 +1760,9 @@ impl Engine {
     /// all of them from dark instead of replacing the old one device by device.
     /// Waits until every wireless device has confirmed the lighting it was last given.
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn wait_for_lighting(&self, timeout: Duration) {
+    /// Waits for every wireless device to confirm its lighting, and returns the names of
+    /// those that didn't in time.
+    pub fn wait_for_lighting(&self, timeout: Duration) -> Vec<String> {
         let targets: Vec<Arc<Controller>> = self
             .controllers
             .read()
@@ -1759,11 +1779,31 @@ impl Engine {
                 .iter()
                 .all(|c| c.settled.load(Ordering::Acquire) && !c.dirty.load(Ordering::Acquire))
             {
-                return;
+                return Vec::new();
             }
             thread::sleep(Duration::from_millis(100));
         }
         warn!("not every wireless device confirmed its lighting in time");
+        let views = self.devices();
+        targets
+            .iter()
+            .filter(|c| !c.settled.load(Ordering::Acquire) || c.dirty.load(Ordering::Acquire))
+            .map(|c| {
+                views
+                    .iter()
+                    .find(|v| v.id == c.id)
+                    .map_or_else(|| c.id.clone(), |v| v.name.clone())
+            })
+            .collect()
+    }
+
+    /// How many wireless devices take lighting.
+    pub fn wireless_count(&self) -> usize {
+        self.controllers
+            .read()
+            .iter()
+            .filter(|c| matches!(c.target, Target::Wireless { .. }))
+            .count()
     }
 
     pub fn blank_and_wait(&self, ids: &[String], timeout: Duration) {

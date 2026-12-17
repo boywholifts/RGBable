@@ -100,12 +100,17 @@ fn hidden(command: &mut std::process::Command) -> &mut std::process::Command {
 
 fn task_exists() -> bool {
     cfg!(windows)
+        && !crate::standby::shutting_down()
         && hidden(std::process::Command::new("schtasks").args(["/Query", "/TN", TASK]))
             .output()
             .is_ok_and(|o| o.status.success())
 }
 
 fn start_task() {
+    // anything started during shutdown shows on Windows' "still open" list
+    if crate::standby::shutting_down() {
+        return;
+    }
     let _ = hidden(std::process::Command::new("schtasks").args(["/Run", "/TN", TASK])).output();
 }
 

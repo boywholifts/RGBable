@@ -31,6 +31,9 @@ pub(crate) fn hidden(command: &mut Command) -> &mut Command {
 }
 
 pub(crate) fn run(program: &str, args: &[&str]) -> Result<Output> {
+    // Windows lists anything started during shutdown as holding it up, and OpenRGB closing
+    // then would otherwise make RGBable start it again
+    anyhow::ensure!(!crate::standby::shutting_down(), "Windows is shutting down");
     hidden(Command::new(program).args(args))
         .output()
         .with_context(|| format!("running {program}"))

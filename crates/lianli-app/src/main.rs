@@ -85,6 +85,7 @@ struct Overview {
     all_effect: Option<Effect>,
     startup_profile_when_locked: bool,
     startup_dark: bool,
+    startup_saved: Option<engine::StartupSaved>,
     all_off: bool,
     /// LCD fan screens connected right now; the Fan screens page shows only when there are some.
     fan_screens: usize,
@@ -302,6 +303,7 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         all_effect: config.all_effect.clone(),
         startup_profile_when_locked: config.startup_profile_when_locked,
         startup_dark: config.startup_dark,
+        startup_saved: config.startup_saved.clone(),
         all_off: config.all_off,
         fan_screens: state.engine.fan_screens.count(),
         fan_profile_restorable: config.fan_profile_restorable(),
@@ -1346,8 +1348,12 @@ fn save_lighting_profile(
             Some(existing) => *existing = profile,
             None => c.lighting_profiles.push(profile),
         }
-        c.lighting_profile = Some(name);
+        c.lighting_profile = Some(name.clone());
     });
+    // the startup profile changed, so the devices need it again
+    if state.engine.config().startup_profile.as_deref() == Some(name.as_str()) {
+        save_startup_lighting(&state);
+    }
     Ok(())
 }
 
@@ -1402,12 +1408,29 @@ fn set_startup_profile(
     dark: bool,
     when_locked: bool,
 ) {
-    state.engine.update_config(|c| {
+    let changed = state.engine.update_config(|c| {
+        let before = (c.startup_dark, c.startup_profile.clone());
         c.startup_dark = dark;
         c.startup_profile =
             name.filter(|n| !dark && c.lighting_profiles.iter().any(|p| &p.name == n));
         c.startup_profile_when_locked = when_locked;
+        before != (c.startup_dark, c.startup_profile.clone())
     });
+    if changed {
+        save_startup_lighting(&state);
+    }
+}
+
+#[tauri::command]
+fn resave_startup_lighting(state: State<'_, AppState>) {
+    save_startup_lighting(&state);
+}
+
+/// Saves the startup lighting to the devices in the background: they show it for a few
+/// seconds, then go back.
+fn save_startup_lighting(state: &State<'_, AppState>) {
+    let (engine, openrgb) = (state.engine.clone(), state.openrgb.clone());
+    std::thread::spawn(move || standby::save(&engine, &openrgb));
 }
 
 #[tauri::command(async)]
@@ -2116,6 +2139,8 @@ fn main() {
     let engine = Engine::new(config_path);
     standby::restore(&engine);
     radio_test::recover(&engine);
+    // with startup lighting set, the devices keep it stored, not everyday lighting
+    engine.hold_stored_lighting(standby::wanted(&engine.config()));
     render::WARMTH.store(engine.config().warmth, std::sync::atomic::Ordering::Relaxed);
     render::LOCK_LOOPS.store(
         engine.config().lock_loops,
@@ -2204,6 +2229,7 @@ fn main() {
             stop_test_run,
             set_auto_update,
             set_notify_missing,
+            resave_startup_lighting,
             set_color,
             set_all,
             rename,

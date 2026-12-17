@@ -824,3 +824,4 @@ button, select, input, textarea { font-family: inherit; }
 .diag-events li { padding: 3px 0; white-space: pre; }
 .diag-events li.bad { color: var(--danger); }
 .diag-events li.ok { color: var(--ok); }
+.warn-text { color: #e0b040; }
