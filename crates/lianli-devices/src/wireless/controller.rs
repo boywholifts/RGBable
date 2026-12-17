@@ -279,6 +279,14 @@ impl WirelessController {
             health.channel_correction = Default::default();
         }
         let cancelled = || cancel.load(Ordering::Acquire);
+        // Where every receiver half is plugged in, so two receivers can be told apart.
+        for (half, ids) in [("TX", &TX_IDS), ("RX", &RX_IDS)] {
+            for &(vid, pid) in ids.iter() {
+                for at in lianli_transport::usb_context::locations(vid, pid) {
+                    info!("wireless receiver {half} {vid:04x}:{pid:04x} at {at}");
+                }
+            }
+        }
         let mut tx = None;
         let max_retries = 3;
 
