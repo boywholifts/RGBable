@@ -701,14 +701,24 @@ fn power_on_targets(
     let mut unsupported = Vec::new();
     for device in openrgb.view().devices {
         let id = openrgb_id(&device);
-        if view.devices.get(&id).is_some_and(|d| d.hidden) {
+        // a motherboard split into its headers hides the whole board but shows the headers:
+        // it's still one device to store a power-on look in, named after them
+        let zones = shown_zones(view, &id);
+        if view.devices.get(&id).is_some_and(|d| d.hidden) && zones.is_empty() {
             continue;
         }
-        let name = view
-            .devices
-            .get(&id)
-            .and_then(|d| d.name.clone())
-            .unwrap_or_else(|| device.name.clone());
+        let name = if view.devices.get(&id).is_some_and(|d| d.hidden) {
+            zones
+                .iter()
+                .map(|(zone, d)| d.name.clone().unwrap_or_else(|| zone.clone()))
+                .collect::<Vec<_>>()
+                .join(" + ")
+        } else {
+            view.devices
+                .get(&id)
+                .and_then(|d| d.name.clone())
+                .unwrap_or_else(|| device.name.clone())
+        };
         if !openrgb.can_save_power_on(device.index, style) {
             unsupported.push(name);
             continue;
@@ -793,10 +803,29 @@ pub fn save_power_on_lighting(
     result
 }
 
+/// A device's headers (zones with their own id) that aren't hidden, by id.
+fn shown_zones<'a>(config: &'a Config, id: &str) -> Vec<(String, &'a crate::engine::DeviceConfig)> {
+    let prefix = format!("{id}{ZONE_MARK}");
+    config
+        .devices
+        .iter()
+        .filter(|(zone, d)| zone.starts_with(&prefix) && !d.hidden)
+        .map(|(zone, d)| (zone.clone(), d))
+        .collect()
+}
+
 /// One color that stands for a device's lighting: its effect's first color, its plain
 /// color, or the first LED of what it shows.
 fn power_on_color(config: &Config, device: &OrgbDevice) -> [u8; 3] {
-    let id = openrgb_id(device);
+    let whole = openrgb_id(device);
+    // a board shown as its headers takes the first header's look
+    let id = if config.devices.get(&whole).is_some_and(|d| d.hidden) {
+        shown_zones(config, &whole)
+            .first()
+            .map_or(whole, |(zone, _)| zone.clone())
+    } else {
+        whole
+    };
     if is_off(config, &id) {
         return [0, 0, 0];
     }
