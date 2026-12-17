@@ -118,6 +118,52 @@ pub struct PhaseResult {
     /// The widest swing of any fan's RPM during the phase, as a share of its median.
     pub fan_swing_pct: f64,
     pub by_condition: Vec<(&'static str, u32, u32)>,
+    /// In a switching run: how each effect's turn went.
+    pub by_effect: Vec<EffectTurn>,
+}
+
+/// One effect's 90 seconds on every device in a switching run.
+#[derive(Clone, Serialize, Default)]
+pub struct EffectTurn {
+    pub effect: String,
+    pub uploads: u32,
+    pub unconfirmed: u32,
+    /// Devices left showing a cut-down version (or a still frame) at the end of the turn.
+    pub cut_down: u32,
+}
+
+fn effect_name(effect: &Effect) -> String {
+    match (effect.kind, effect.mode) {
+        (EffectKind::Lianli, Some(mode)) => format!("{mode:?} (Lian Li)"),
+        (kind, _) => format!("{kind:?}"),
+    }
+}
+
+/// Totals for the devices' uploads so far: (uploads, unconfirmed).
+fn upload_totals(engine: &Engine) -> (u32, u32) {
+    engine
+        .diagnostics()
+        .devices
+        .iter()
+        .fold((0, 0), |(u, m), d| (u + d.uploads, m + d.missed))
+}
+
+fn close_turn(engine: &Engine, turn: Option<(String, (u32, u32))>, into: &mut Vec<EffectTurn>) {
+    let Some((effect, (uploads0, missed0))) = turn else {
+        return;
+    };
+    let diag = engine.diagnostics();
+    let (uploads, missed) = upload_totals(engine);
+    into.push(EffectTurn {
+        effect,
+        uploads: uploads.saturating_sub(uploads0),
+        unconfirmed: missed.saturating_sub(missed0),
+        cut_down: diag
+            .devices
+            .iter()
+            .filter(|d| d.wireless && d.shrink > 0)
+            .count() as u32,
+    });
 }
 
 #[derive(Serialize, Default, Clone)]
@@ -222,6 +268,8 @@ impl TestRun {
         let started = Instant::now();
         let mut last_relight = Instant::now() - RELIGHT_EVERY;
         let mut last_sample = Instant::now() - SAMPLE_EVERY;
+        let mut by_effect = Vec::new();
+        let mut turn: Option<(String, (u32, u32))> = None;
         // each fan's RPM readings, by device and fan
         let mut rpms: std::collections::BTreeMap<(String, usize), Vec<u16>> = Default::default();
         while started.elapsed() < PHASE {
@@ -238,6 +286,10 @@ impl TestRun {
             match switch.as_mut() {
                 Some((openrgb, effects)) if last_relight.elapsed() >= SWITCH_EVERY => {
                     if let Some(effect) = effects.next() {
+                        close_turn(engine, turn.take(), &mut by_effect);
+                        let name = effect_name(&effect);
+                        info!("Wireless test: every device to {name}");
+                        turn = Some((name, upload_totals(engine)));
                         if let Err(e) = crate::lights::set_all(engine, openrgb, effect, false, true)
                         {
                             tracing::warn!("Wireless test: switching effect: {e:#}");
@@ -264,6 +316,7 @@ impl TestRun {
             std::thread::sleep(Duration::from_millis(500));
         }
         tuning::stop_recording();
+        close_turn(engine, turn.take(), &mut by_effect);
         let after = engine.diagnostics();
         let sum = |d: &crate::engine::Diagnostics,
                    f: fn(&crate::engine::DeviceDiag) -> u32|
@@ -281,6 +334,7 @@ impl TestRun {
             uploads: sum(&after, |d| d.uploads).saturating_sub(sum(&before, |d| d.uploads)),
             unconfirmed: sum(&after, |d| d.missed).saturating_sub(sum(&before, |d| d.missed)),
             fan_swing_pct: rpms.values().map(|r| swing(r)).fold(0.0, f64::max),
+            by_effect,
             by_condition: tuning::breakdown()
                 .into_iter()
                 .map(|r| (r.condition, r.replies, r.broken))
@@ -381,6 +435,30 @@ fn report(results: &[PhaseResult]) -> String {
             "{:<30} {:>8} {:>8} {:>7.2}% {:>8} {:>12} {:>9.1}%",
             r.name, r.replies, r.broken, pct, r.uploads, r.unconfirmed, r.fan_swing_pct
         );
+    }
+    let turns: Vec<&EffectTurn> = results.iter().flat_map(|r| &r.by_effect).collect();
+    if !turns.is_empty() {
+        out.push_str("\nBy effect (all phases)\n");
+        let _ = writeln!(
+            out,
+            "  {:<24} {:>6} {:>8} {:>12} {:>16}",
+            "Effect", "Turns", "Uploads", "Unconfirmed", "Left cut down"
+        );
+        let mut names: Vec<&str> = turns.iter().map(|t| t.effect.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let mine: Vec<&&EffectTurn> = turns.iter().filter(|t| t.effect == name).collect();
+            let sum = |f: fn(&EffectTurn) -> u32| mine.iter().map(|t| f(t)).sum::<u32>();
+            let _ = writeln!(
+                out,
+                "  {name:<24} {:>6} {:>8} {:>12} {:>16}",
+                mine.len(),
+                sum(|t| t.uploads),
+                sum(|t| t.unconfirmed),
+                sum(|t| t.cut_down)
+            );
+        }
     }
     out.push_str("\nBroken replies by what went out just before them\n");
     for r in results {
