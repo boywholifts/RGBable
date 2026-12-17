@@ -68,6 +68,9 @@ pub struct Config {
     pub openrgb_port: Option<u16>,
     #[serde(default)]
     pub update_channel: crate::updater::Channel,
+    /// Install updates on the chosen channel without asking.
+    #[serde(default)]
+    pub auto_update: bool,
     #[serde(default)]
     pub groups: Vec<GroupConfig>,
     #[serde(default)]
@@ -1721,6 +1724,11 @@ impl Engine {
 
     pub fn set_update_channel(&self, channel: crate::updater::Channel) {
         self.config.lock().update_channel = channel;
+        self.save_config();
+    }
+
+    pub fn set_auto_update(&self, on: bool) {
+        self.config.lock().auto_update = on;
         self.save_config();
     }
 

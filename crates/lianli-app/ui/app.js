@@ -283,6 +283,7 @@ function renderUpdate(u) {
 }
 
 $("#update-check").addEventListener("click", async () => renderUpdate(await call("check_update")));
+$("#update-auto").addEventListener("change", (e) => call("set_auto_update", { on: e.target.checked }, e.target.checked ? "Updates will install automatically" : undefined));
 $("#update-channel").addEventListener("change", async (e) =>
   renderUpdate(await call("set_update_channel", { channel: e.target.value }))
 );
@@ -343,6 +344,7 @@ async function refresh() {
     $("#warmth-value").textContent = warmthLabel(o.warmth || 0);
     $("#data-dir").textContent = o.data_dir;
     $("#update-channel").value = o.update_channel;
+    $("#update-auto").checked = o.auto_update;
   }
   renderStartupProfile(o);
 }

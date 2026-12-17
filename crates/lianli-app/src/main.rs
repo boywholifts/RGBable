@@ -17,6 +17,7 @@ mod oled_modules;
 mod openrgb;
 mod openrgb_host;
 mod palette;
+mod radio_test;
 mod remote;
 mod render;
 mod screen_position;
@@ -44,6 +45,7 @@ struct AppState {
     engine: Arc<Engine>,
     openrgb: Arc<OpenRgb>,
     updater: Arc<Updater>,
+    test_run: Arc<radio_test::TestRun>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +65,7 @@ struct Overview {
     setup_done: bool,
     update: UpdateView,
     update_channel: Channel,
+    auto_update: bool,
     manage_openrgb: bool,
     color_presets: Vec<String>,
     oled_match: Option<u8>,
@@ -190,6 +193,30 @@ fn set_radio_tests(
 }
 
 #[tauri::command]
+fn test_run(state: State<'_, AppState>) -> radio_test::TestRunView {
+    state.test_run.view()
+}
+
+#[tauri::command]
+fn start_test_run(state: State<'_, AppState>) -> radio_test::TestRunView {
+    state
+        .test_run
+        .start(state.engine.clone(), data_dir().join("radio-tests.txt"));
+    state.test_run.view()
+}
+
+#[tauri::command]
+fn stop_test_run(state: State<'_, AppState>) -> radio_test::TestRunView {
+    state.test_run.stop();
+    state.test_run.view()
+}
+
+#[tauri::command]
+fn set_auto_update(state: State<'_, AppState>, on: bool) {
+    state.engine.set_auto_update(on);
+}
+
+#[tauri::command]
 fn radio_recording(start: bool) -> RadioTests {
     if start {
         tuning::start_recording();
@@ -238,6 +265,7 @@ fn overview(state: State<'_, AppState>) -> Result<Overview, String> {
         setup_done: config.setup_done,
         update: state.updater.view(),
         update_channel: config.update_channel,
+        auto_update: config.auto_update,
         manage_openrgb: config.manage_openrgb,
         color_presets: config.color_presets.clone(),
         oled_match: config.oled_match,
@@ -1743,6 +1771,26 @@ async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<()
     Ok(())
 }
 
+fn auto_install(updater: &Updater) {
+    let setup = match updater.download() {
+        Ok(setup) => setup,
+        Err(e) => {
+            tracing::warn!("automatic update: download failed: {e:#}");
+            return;
+        }
+    };
+    info!("automatic update: installing {}", setup.display());
+    cpu_temp::release_helper(&data_dir());
+    match updater::launch_installer(&setup) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            let message = format!("{e:#}");
+            tracing::warn!("automatic update: {message}");
+            updater.failed(&message);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ paths, autostart
 
 /// Portable mode: a `rgbable-data` folder next to the exe holds config and log.
@@ -2051,14 +2099,29 @@ fn main() {
     standby::watch(engine.clone(), openrgb.clone());
 
     let updater = Arc::new(Updater::default());
+    let radio_tests_run = Arc::new(radio_test::TestRun::default());
     if cfg!(not(debug_assertions)) {
         let updater = updater.clone();
         let engine = engine.clone();
+        let test_run = radio_tests_run.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(15));
             loop {
-                updater.check(engine.config().update_channel);
-                std::thread::sleep(updater::CHECK_INTERVAL);
+                let config = engine.config();
+                updater.check(config.update_channel);
+                // With automatic updates on, a new build installs by itself (silently, then
+                // RGBable starts again), but never in the middle of a wireless test run.
+                if config.auto_update
+                    && updater.view().available.is_some()
+                    && !test_run.is_running()
+                {
+                    auto_install(&updater);
+                }
+                std::thread::sleep(if config.auto_update {
+                    updater::AUTO_CHECK_INTERVAL
+                } else {
+                    updater::CHECK_INTERVAL
+                });
             }
         });
     }
@@ -2082,6 +2145,7 @@ fn main() {
             engine,
             openrgb,
             updater,
+            test_run: radio_tests_run,
         })
         .invoke_handler(tauri::generate_handler![
             overview,
@@ -2090,6 +2154,10 @@ fn main() {
             radio_tests,
             set_radio_tests,
             radio_recording,
+            test_run,
+            start_test_run,
+            stop_test_run,
+            set_auto_update,
             set_color,
             set_all,
             rename,

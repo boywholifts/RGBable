@@ -385,6 +385,14 @@
           <thead><tr><th>Just before the reply</th><th>Replies</th><th>Broken</th><th>Broken share</th></tr></thead>
           <tbody id="rec-rows"></tbody>
         </table>
+        <div class="section-head" style="margin-top:14px">
+          <div><div class="card-title">Automatic test run</div><div class="muted small" id="run-status">Tries each switch for 20 minutes with a recording running and lighting re-sent every 2 minutes, about 1 h 40 min in all. Results go to radio-tests.txt beside the log.</div></div>
+          <button class="btn" id="run-toggle">Run all tests</button>
+        </div>
+        <table class="diag-table" id="run-table" hidden>
+          <thead><tr><th>Phase</th><th>Replies</th><th>Broken</th><th>Uploads</th><th>Not confirmed</th><th>Fan swing</th></tr></thead>
+          <tbody id="run-rows"></tbody>
+        </table>
       </div>
       <div class="card diag-card" id="diag-nearby-card" hidden>
         <div class="card-title">Nearby devices on another receiver</div>
@@ -491,6 +499,7 @@
           <button class="btn primary" id="update-install2" hidden>Update now</button>
           <span class="muted small" id="update-status"></span>
         </div>
+        <label class="setting check" style="margin-top:10px"><input type="checkbox" id="update-auto" /> Install updates automatically (checks every 30 minutes, restarts RGBable quietly)</label>
       </div>
       <div class="card">
         <label class="toggle-row">

@@ -150,6 +150,34 @@ $("#rec-toggle").addEventListener("click", async () => {
   } catch {}
 });
 
+function renderRun(v) {
+  $("#run-toggle").textContent = v.running ? "Stop test run" : "Run all tests";
+  if (v.running) {
+    const m = Math.ceil(v.phase_left_s / 60);
+    $("#run-status").textContent = `Running phase ${v.phase_index + 1} of ${v.phases}: ${v.phase} (${m} min left in it).`;
+  }
+  $("#run-table").hidden = !v.results.length;
+  $("#run-rows").replaceChildren(
+    ...v.results.map((r) =>
+      el("tr", {}, [
+        el("td", {}, r.name),
+        el("td", {}, r.replies.toLocaleString()),
+        el("td", { class: r.replies && r.broken / r.replies > 0.02 ? "bad" : r.broken ? "warn" : "ok" }, `${r.broken} (${r.replies ? ((r.broken / r.replies) * 100).toFixed(2) : 0}%)`),
+        el("td", {}, String(r.uploads)),
+        el("td", { class: r.unconfirmed ? "warn" : "ok" }, String(r.unconfirmed)),
+        el("td", { class: r.fan_swing_pct > 10 ? "bad" : "" }, `${r.fan_swing_pct.toFixed(1)}%`),
+      ]),
+    ),
+  );
+}
+
+$("#run-toggle").addEventListener("click", async () => {
+  try {
+    const now = await invoke("test_run");
+    renderRun(await invoke(now.running ? "stop_test_run" : "start_test_run"));
+  } catch {}
+});
+
 async function refreshDiagnostics() {
   let data;
   try {
@@ -170,6 +198,7 @@ async function refreshDiagnostics() {
   renderDiagnostics(data);
   drawReplies($("#diag-replies"));
   invoke("radio_tests").then(renderTests, () => ($("#diag-tests").hidden = true));
+  invoke("test_run").then(renderRun, () => {});
 }
 
 document.addEventListener("page-changed", (e) => {

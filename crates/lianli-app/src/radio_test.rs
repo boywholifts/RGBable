@@ -1,0 +1,276 @@
+//! The automatic wireless test run: it tries each test switch in turn for a while, with a
+//! radio recording running, and writes what it found to radio-tests.txt beside the log, so
+//! a change to the traffic can be judged on real hardware with nobody at the PC.
+
+use crate::engine::Engine;
+use lianli_devices::wireless::tuning::{self, tuning, DEFAULT_POLL, DEFAULT_PWM_KEEPALIVE};
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tracing::info;
+
+/// Long enough for a few hundred replies and several uploads per phase.
+const PHASE: Duration = Duration::from_secs(20 * 60);
+/// Every device gets its lighting again this often, so each phase has uploads to watch.
+const RELIGHT_EVERY: Duration = Duration::from_secs(2 * 60);
+const SAMPLE_EVERY: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy)]
+struct Phase {
+    name: &'static str,
+    pwm: Duration,
+    poll: Duration,
+    hold: bool,
+}
+
+const PHASES: [Phase; 5] = [
+    Phase {
+        name: "Baseline",
+        pwm: DEFAULT_PWM_KEEPALIVE,
+        poll: DEFAULT_POLL,
+        hold: false,
+    },
+    Phase {
+        name: "Fan speed every 5 s",
+        pwm: Duration::from_secs(5),
+        poll: DEFAULT_POLL,
+        hold: false,
+    },
+    Phase {
+        name: "Receiver asked every 1 s",
+        pwm: DEFAULT_PWM_KEEPALIVE,
+        poll: Duration::from_secs(1),
+        hold: false,
+    },
+    Phase {
+        name: "Hold traffic during uploads",
+        pwm: DEFAULT_PWM_KEEPALIVE,
+        poll: DEFAULT_POLL,
+        hold: true,
+    },
+    // the same as the first, to show how much changed over the run by itself
+    Phase {
+        name: "Baseline again",
+        pwm: DEFAULT_PWM_KEEPALIVE,
+        poll: DEFAULT_POLL,
+        hold: false,
+    },
+];
+
+#[derive(Clone, Serialize, Default)]
+pub struct PhaseResult {
+    pub name: &'static str,
+    pub replies: u64,
+    pub broken: u64,
+    pub uploads: u32,
+    pub unconfirmed: u32,
+    /// The widest swing of any fan's RPM during the phase, as a share of its median.
+    pub fan_swing_pct: f64,
+    pub by_condition: Vec<(&'static str, u32, u32)>,
+}
+
+#[derive(Serialize, Default, Clone)]
+pub struct TestRunView {
+    pub running: bool,
+    pub phase: Option<&'static str>,
+    pub phase_index: usize,
+    pub phases: usize,
+    pub phase_left_s: u64,
+    pub results: Vec<PhaseResult>,
+}
+
+#[derive(Default)]
+pub struct TestRun {
+    running: AtomicBool,
+    stop: AtomicBool,
+    state: Mutex<TestRunView>,
+}
+
+impl TestRun {
+    pub fn view(&self) -> TestRunView {
+        self.state.lock().clone()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    pub fn start(self: &Arc<Self>, engine: Arc<Engine>, out: PathBuf) -> bool {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        self.stop.store(false, Ordering::Release);
+        *self.state.lock() = TestRunView {
+            running: true,
+            phases: PHASES.len(),
+            ..Default::default()
+        };
+        let run = self.clone();
+        std::thread::Builder::new()
+            .name("radio-test".into())
+            .spawn(move || {
+                info!("Wireless test run started: {} phases of {} min", PHASES.len(), PHASE.as_secs() / 60);
+                for (index, phase) in PHASES.iter().enumerate() {
+                    let Some(result) = run.phase(&engine, index, *phase) else { break };
+                    info!(
+                        "Wireless test {}: {} replies, {} broken, {} uploads, {} not confirmed, fans swung {:.1}%",
+                        result.name, result.replies, result.broken, result.uploads, result.unconfirmed, result.fan_swing_pct
+                    );
+                    run.state.lock().results.push(result);
+                    let _ = std::fs::write(&out, report(&run.state.lock().results));
+                }
+                restore();
+                let mut state = run.state.lock();
+                state.running = false;
+                state.phase = None;
+                drop(state);
+                run.running.store(false, Ordering::Release);
+                info!("Wireless test run finished; results in {}", out.display());
+            })
+            .is_ok()
+    }
+
+    fn phase(&self, engine: &Engine, index: usize, phase: Phase) -> Option<PhaseResult> {
+        let t = tuning();
+        t.set_pwm_keepalive(phase.pwm);
+        t.set_poll(phase.poll);
+        t.set_hold_during_uploads(phase.hold);
+        let before = engine.diagnostics();
+        tuning::start_recording();
+        let started = Instant::now();
+        let mut last_relight = Instant::now() - RELIGHT_EVERY;
+        let mut last_sample = Instant::now() - SAMPLE_EVERY;
+        // each fan's RPM readings, by device and fan
+        let mut rpms: std::collections::BTreeMap<(String, usize), Vec<u16>> = Default::default();
+        while started.elapsed() < PHASE {
+            if self.stop.load(Ordering::Acquire) {
+                tuning::stop_recording();
+                return None;
+            }
+            {
+                let mut state = self.state.lock();
+                state.phase = Some(phase.name);
+                state.phase_index = index;
+                state.phase_left_s = PHASE.saturating_sub(started.elapsed()).as_secs();
+            }
+            if last_relight.elapsed() >= RELIGHT_EVERY {
+                engine.relight_all();
+                last_relight = Instant::now();
+            }
+            if last_sample.elapsed() >= SAMPLE_EVERY {
+                for d in engine.diagnostics().devices {
+                    for (fan, rpm) in d.rpm.iter().enumerate() {
+                        if *rpm > 0 {
+                            rpms.entry((d.id.clone(), fan)).or_default().push(*rpm);
+                        }
+                    }
+                }
+                last_sample = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        tuning::stop_recording();
+        let after = engine.diagnostics();
+        let sum = |d: &crate::engine::Diagnostics,
+                   f: fn(&crate::engine::DeviceDiag) -> u32|
+         -> u32 { d.devices.iter().map(f).sum() };
+        let link = |d: &crate::engine::Diagnostics| {
+            d.receiver
+                .as_ref()
+                .map_or((0, 0), |r| (r.replies_ok, r.replies_broken))
+        };
+        let ((ok0, bad0), (ok1, bad1)) = (link(&before), link(&after));
+        Some(PhaseResult {
+            name: phase.name,
+            replies: (ok1 + bad1).saturating_sub(ok0 + bad0),
+            broken: bad1.saturating_sub(bad0),
+            uploads: sum(&after, |d| d.uploads).saturating_sub(sum(&before, |d| d.uploads)),
+            unconfirmed: sum(&after, |d| d.missed).saturating_sub(sum(&before, |d| d.missed)),
+            fan_swing_pct: rpms.values().map(|r| swing(r)).fold(0.0, f64::max),
+            by_condition: tuning::breakdown()
+                .into_iter()
+                .map(|r| (r.condition, r.replies, r.broken))
+                .collect(),
+        })
+    }
+}
+
+/// Puts every switch back to its default.
+fn restore() {
+    let t = tuning();
+    t.set_pwm_keepalive(DEFAULT_PWM_KEEPALIVE);
+    t.set_poll(DEFAULT_POLL);
+    t.set_hold_during_uploads(false);
+}
+
+/// The spread of one fan's readings (10th to 90th percentile, so one odd reading doesn't
+/// count) as a share of its median.
+fn swing(readings: &[u16]) -> f64 {
+    if readings.len() < 3 {
+        return 0.0;
+    }
+    let mut r = readings.to_vec();
+    r.sort_unstable();
+    let at = |p: f64| f64::from(r[((r.len() - 1) as f64 * p).round() as usize]);
+    let median = at(0.5).max(1.0);
+    (at(0.9) - at(0.1)) / median * 100.0
+}
+
+fn report(results: &[PhaseResult]) -> String {
+    let mut out = String::from("RGBable wireless test run\n\n");
+    let _ = writeln!(
+        out,
+        "{:<30} {:>8} {:>8} {:>8} {:>8} {:>12} {:>10}",
+        "Phase", "Replies", "Broken", "Broken%", "Uploads", "Unconfirmed", "Fan swing"
+    );
+    for r in results {
+        let pct = if r.replies > 0 {
+            r.broken as f64 / r.replies as f64 * 100.0
+        } else {
+            0.0
+        };
+        let _ = writeln!(
+            out,
+            "{:<30} {:>8} {:>8} {:>7.2}% {:>8} {:>12} {:>9.1}%",
+            r.name, r.replies, r.broken, pct, r.uploads, r.unconfirmed, r.fan_swing_pct
+        );
+    }
+    out.push_str("\nBroken replies by what went out just before them\n");
+    for r in results {
+        let _ = writeln!(out, "\n{}", r.name);
+        for (condition, replies, broken) in &r.by_condition {
+            if *replies > 0 {
+                let _ = writeln!(
+                    out,
+                    "  {:<34} {:>7} replies {:>6} broken ({:.2}%)",
+                    condition,
+                    replies,
+                    broken,
+                    *broken as f64 / *replies as f64 * 100.0
+                );
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fan_swing_ignores_one_odd_reading() {
+        let steady: Vec<u16> = std::iter::repeat_n(1200, 20).chain([3000]).collect();
+        assert!(swing(&steady) < 1.0);
+        let drifting: Vec<u16> = (0..20).map(|n| 1000 + n * 20).collect();
+        assert!(swing(&drifting) > 20.0);
+    }
+}

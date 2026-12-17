@@ -9,6 +9,8 @@ use std::time::Duration;
 pub const REPO: &str = "boywholifts/rgbable";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// With automatic updates on, new builds are picked up within half an hour.
+pub const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const MAX_SETUP_BYTES: u64 = 200 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
