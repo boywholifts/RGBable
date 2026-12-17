@@ -5,7 +5,9 @@
 use crate::effects::{Effect, EffectKind};
 use crate::engine::Engine;
 use crate::openrgb::OpenRgb;
-use lianli_devices::wireless::tuning::{self, tuning, DEFAULT_POLL, DEFAULT_PWM_KEEPALIVE};
+use lianli_devices::wireless::tuning::{
+    self, tuning, DEFAULT_HOLD, DEFAULT_POLL, DEFAULT_PWM_KEEPALIVE,
+};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::fmt::Write as _;
@@ -29,18 +31,19 @@ struct Phase {
     hold: bool,
 }
 
+/// The settings before the first test runs: fan speed every second, no hold.
 const NORMAL: Phase = Phase {
-    name: "Normal",
-    pwm: DEFAULT_PWM_KEEPALIVE,
+    name: "Old settings",
+    pwm: Duration::from_secs(1),
     poll: DEFAULT_POLL,
     hold: false,
 };
-/// What the first run pointed to: hold traffic during uploads, fan speed every 5 s.
+/// Today's defaults: hold traffic during uploads, fan speed every 5 s.
 const CANDIDATE: Phase = Phase {
-    name: "Hold + fan speed every 5 s",
-    pwm: Duration::from_secs(5),
+    name: "Current defaults",
+    pwm: DEFAULT_PWM_KEEPALIVE,
     poll: DEFAULT_POLL,
-    hold: true,
+    hold: DEFAULT_HOLD,
 };
 
 /// Normal and the candidate taking turns, so a change in the room over the run (the
@@ -313,7 +316,7 @@ fn restore() {
     let t = tuning();
     t.set_pwm_keepalive(DEFAULT_PWM_KEEPALIVE);
     t.set_poll(DEFAULT_POLL);
-    t.set_hold_during_uploads(false);
+    t.set_hold_during_uploads(DEFAULT_HOLD);
 }
 
 /// The spread of one fan's readings (10th to 90th percentile, so one odd reading doesn't

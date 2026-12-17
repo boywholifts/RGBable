@@ -370,12 +370,12 @@
         <p class="muted small">Switches for trying changes to the wireless traffic. None of them are saved: restarting RGBable puts them all back.</p>
         <div class="diag-test-grid">
           <label class="setting">Send unchanged fan speed every
-            <select id="test-pwm"><option value="1000">1 s (default)</option><option value="2000">2 s</option><option value="5000">5 s</option><option value="10000">10 s</option><option value="30000">30 s</option></select>
+            <select id="test-pwm"><option value="1000">1 s (old default)</option><option value="2000">2 s</option><option value="5000">5 s (default)</option><option value="10000">10 s</option><option value="30000">30 s</option></select>
           </label>
           <label class="setting">Ask the receiver every
             <select id="test-poll"><option value="250">0.25 s</option><option value="500">0.5 s (default)</option><option value="1000">1 s</option><option value="2000">2 s</option></select>
           </label>
-          <label class="setting check"><input type="checkbox" id="test-hold" /> Hold fan speed and questions while an effect uploads</label>
+          <label class="setting check"><input type="checkbox" id="test-hold" /> Hold fan speed and questions while an effect uploads (on by default)</label>
         </div>
         <div class="section-head" style="margin-top:14px">
           <div><div class="card-title">Radio recording</div><div class="muted small" id="rec-status">Records every frame and reply, then sorts the receiver's replies by what went out just before each.</div></div>
@@ -386,7 +386,7 @@
           <tbody id="rec-rows"></tbody>
         </table>
         <div class="section-head" style="margin-top:14px">
-          <div><div class="card-title">Automatic test run</div><div class="muted small" id="run-status">Takes turns between the normal settings and holding traffic during uploads with fan speed every 5 s, 15 minutes at a time with a recording running. Same effect: your lighting re-sent every 2 minutes, 2 hours. Switching effects: a new effect on every device every 90 seconds, 1 h 30 min, then your lighting is put back (it's also saved as the lighting profile "Before wireless test"). Results go to radio-tests.txt beside the log.</div></div>
+          <div><div class="card-title">Automatic test run</div><div class="muted small" id="run-status">Takes turns between the old settings (fan speed every second, no hold) and the current defaults, 15 minutes at a time with a recording running. Same effect: your lighting re-sent every 2 minutes, 2 hours. Switching effects: a new effect on every device every 90 seconds, 1 h 30 min, then your lighting is put back (it's also saved as the lighting profile "Before wireless test"). Results go to radio-tests.txt beside the log.</div></div>
           <div class="section-tools">
             <select id="run-plan"><option value="steady">Same effect</option><option value="switching">Switching effects</option></select>
             <button class="btn" id="run-toggle">Run all tests</button>

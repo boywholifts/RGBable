@@ -13,8 +13,12 @@ pub struct Tuning {
     hold_during_uploads: AtomicBool,
 }
 
-pub const DEFAULT_PWM_KEEPALIVE: Duration = Duration::from_secs(1);
+/// Two test runs on real hardware: the fans held their speed with 5 s between unchanged
+/// fan speed messages, and the receiver gave fewer broken replies. A change is still sent
+/// at once.
+pub const DEFAULT_PWM_KEEPALIVE: Duration = Duration::from_secs(5);
 pub const DEFAULT_POLL: Duration = Duration::from_millis(500);
+pub const DEFAULT_HOLD: bool = true;
 /// How long after an upload the hold keeps traffic back, for the last frames to land.
 pub(super) const UPLOAD_TAIL: Duration = Duration::from_millis(150);
 
@@ -23,7 +27,8 @@ pub fn tuning() -> &'static Tuning {
     TUNING.get_or_init(|| Tuning {
         pwm_keepalive_ms: AtomicU64::new(DEFAULT_PWM_KEEPALIVE.as_millis() as u64),
         poll_ms: AtomicU64::new(DEFAULT_POLL.as_millis() as u64),
-        hold_during_uploads: AtomicBool::new(false),
+        // on by default since the same test runs: no unconfirmed uploads with it
+        hold_during_uploads: AtomicBool::new(DEFAULT_HOLD),
     })
 }
 
