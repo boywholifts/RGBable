@@ -278,6 +278,9 @@ pub(super) fn parse_device_record(data: &[u8], list_index: u8) -> Option<Discove
 pub(super) const LIVENESS_TIMEOUT: Duration = Duration::from_secs(15);
 const DEBOUNCE_SIGHTINGS: u32 = 3;
 const IDENTITY_WARN_INTERVAL: Duration = Duration::from_secs(60);
+/// A different fan count is only taken once the device has kept reporting it this long:
+/// fan groups don't change size on their own, but a bad reply or a restart says so briefly.
+const FAN_COUNT_HOLD: Duration = Duration::from_secs(30);
 
 /// Exclusive upper bound for RX slots. `get_rx_unused()` allocates from 1..14,
 /// so anything at or above this was never a slot this daemon handed out.
@@ -431,6 +434,8 @@ pub(super) struct DeviceHealth {
     pub identity_changes: u32,
     /// Inside a run of records with no fans, which counts once as a change.
     no_fans_run: bool,
+    /// A fan count other than the published one, and since when it has been reported.
+    count_cand: Option<(u8, Instant)>,
 }
 
 impl DeviceHealth {
@@ -508,6 +513,7 @@ impl DeviceHealth {
             identity_warned_at: None,
             identity_changes: 0,
             no_fans_run: false,
+            count_cand: None,
         }
     }
 
@@ -520,6 +526,7 @@ impl DeviceHealth {
         if reported == published {
             self.identity_cand = None;
             self.no_fans_run = false;
+            self.count_cand = None;
             self.published.fan_types = rec.fan_types;
             return;
         }
@@ -541,6 +548,27 @@ impl DeviceHealth {
                 rec.fan_type,
                 self.published.fan_type
             );
+        }
+        // a fan group never really has no fans: its layout stays, so its lighting still fits
+        if rec.fan_count == 0 && self.published.fan_count > 0 {
+            self.identity_cand = None;
+            return;
+        }
+        if rec.fan_count != self.published.fan_count {
+            let since = match self.count_cand {
+                Some((count, since)) if count == rec.fan_count => since,
+                _ => {
+                    self.count_cand = Some((rec.fan_count, now));
+                    now
+                }
+            };
+            if now.saturating_duration_since(since) < FAN_COUNT_HOLD {
+                self.identity_cand = None;
+                return;
+            }
+        } else {
+            self.no_fans_run = false;
+            self.count_cand = None;
         }
         let committed = commit_streak(&mut self.identity_cand, reported).is_some();
         let keeps_layout =
@@ -1102,6 +1130,32 @@ mod tests {
             is_pwm_line_on: false,
             bind_intent: false,
         }
+    }
+
+    #[test]
+    fn a_fan_group_keeps_its_fans_through_a_moment_with_none_and_only_resizes_after_a_while() {
+        let mut device = rec([1; 6], [9; 6]);
+        let start = Instant::now();
+        let mut h = DeviceHealth::new(device.clone());
+        device.fan_count = 0;
+        for s in 0..60 {
+            h.merge_identity(&device, start + Duration::from_secs(s));
+        }
+        assert_eq!(h.published.fan_count, 3, "never down to no fans");
+        assert_eq!(
+            h.identity_changes, 1,
+            "the moment with none still counts once"
+        );
+
+        device.fan_count = 4;
+        for s in 0..10 {
+            h.merge_identity(&device, start + Duration::from_secs(100 + s));
+        }
+        assert_eq!(h.published.fan_count, 3, "too soon to take a new size");
+        for s in 30..34 {
+            h.merge_identity(&device, start + Duration::from_secs(100 + s));
+        }
+        assert_eq!(h.published.fan_count, 4);
     }
 
     type TestCtx = (

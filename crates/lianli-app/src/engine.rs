@@ -2516,6 +2516,18 @@ impl Engine {
                         .is_some_and(|seen| seen != changes)
                     {
                         info!("{} restarted, re-sending its lighting", ctl.id);
+                        let name = self
+                            .config()
+                            .devices
+                            .get(&ctl.id)
+                            .and_then(|d| d.name.clone())
+                            .unwrap_or_else(|| ctl.id.clone());
+                        self.note_device(
+                            &ctl.id,
+                            &name,
+                            "reported no fans for a moment (a restart or a loose fan cable); its lighting was sent again".into(),
+                            true,
+                        );
                         ctl.dirty.store(true, Ordering::Release);
                         continue;
                     }
