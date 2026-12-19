@@ -368,15 +368,18 @@ mod sdk {
     /// iCUE's own program is on this PC.
     pub fn icue_installed() -> bool {
         ["ProgramFiles", "ProgramFiles(x86)"].iter().any(|var| {
+            // its folder is named differently by version ("Corsair iCUE5 Software", ...)
             std::env::var_os(var).is_some_and(|dir| {
-                let dir = std::path::PathBuf::from(dir).join("Corsair");
-                [
-                    "CORSAIR iCUE 5 Software",
-                    "CORSAIR iCUE 4 Software",
-                    "CORSAIR iCUE Software",
-                ]
-                .iter()
-                .any(|name| dir.join(name).is_dir())
+                let corsair = std::path::PathBuf::from(dir).join("Corsair");
+                std::fs::read_dir(corsair).is_ok_and(|entries| {
+                    entries.flatten().any(|e| {
+                        e.path().is_dir()
+                            && e.file_name()
+                                .to_string_lossy()
+                                .to_lowercase()
+                                .contains("icue")
+                    })
+                })
             })
         })
     }
