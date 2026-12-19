@@ -2211,6 +2211,9 @@ impl Engine {
         // busiest: a miss then says little about the effect's size, so it's sent again full
         const STARTUP_FULL: Duration = Duration::from_secs(60);
         let writer_started = Instant::now();
+        // the same goes for any moment several devices get new lighting together
+        // (a profile, a new effect for all of them)
+        let mut busy_since = writer_started;
         // A shrunk effect usually comes from a crowded radio (every device uploading at
         // once, as on start or when the lighting follows a new OLED video), so the full one
         // is tried again soon; each retry that fails again waits twice as long.
@@ -2270,6 +2273,15 @@ impl Engine {
         loop {
             let controllers = self.controllers.read().clone();
             let mut sent_any = false;
+            let waiting = controllers
+                .iter()
+                .filter(|c| {
+                    matches!(c.target, Target::Wireless { .. }) && c.dirty.load(Ordering::Acquire)
+                })
+                .count();
+            if waiting >= 3 {
+                busy_since = Instant::now();
+            }
             for ctl in &controllers {
                 let mac = match &ctl.target {
                     Target::Ring(ring) => {
@@ -2313,7 +2325,7 @@ impl Engine {
                             // can't be told: wait for word rather than count a miss
                             None
                         } else if *sends >= SHRINK_AFTER_SENDS
-                            && writer_started.elapsed() >= STARTUP_FULL
+                            && busy_since.elapsed() >= STARTUP_FULL
                             && wireless.heard_recently(&mac)
                             && !ctl.shown_lighting().is_static()
                             && shrink.get(&mac).copied().unwrap_or(0)
@@ -2343,7 +2355,7 @@ impl Engine {
                                 },
                             );
                             Some((None, 0))
-                        } else if *sends > RESENDS && writer_started.elapsed() >= STARTUP_FULL {
+                        } else if *sends > RESENDS && busy_since.elapsed() >= STARTUP_FULL {
                             warn!("{}: lighting not confirmed after {sends} sends, checking again later", ctl.id);
                             ctl.diag.lock().missed += 1;
                             let upload = upload.clone();

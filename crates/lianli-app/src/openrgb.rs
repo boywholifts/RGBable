@@ -230,6 +230,9 @@ pub struct OpenRgb {
     icue_generation: std::sync::atomic::AtomicU32,
     /// iCUE's id for each listed iCUE device, by controller index.
     icue_ids: RwLock<BTreeMap<u32, String>>,
+    /// The OpenRGB device (name, place, serial) each iCUE device stands in for, kept once
+    /// paired: OpenRGB can lose sight of a stick while iCUE reads the memory bus.
+    icue_pairs: RwLock<BTreeMap<String, (String, String, String)>>,
 }
 
 /// Controller indexes from here on are iCUE devices, not OpenRGB's.
@@ -373,6 +376,7 @@ impl OpenRgb {
             icue: RwLock::new(None),
             icue_generation: std::sync::atomic::AtomicU32::new(u32::MAX),
             icue_ids: RwLock::new(BTreeMap::new()),
+            icue_pairs: RwLock::new(BTreeMap::new()),
         }
     }
 
@@ -413,6 +417,14 @@ impl OpenRgb {
             .collect()
     }
 
+    /// iCUE holds some kind of device, which OpenRGB then leaves alone.
+    pub fn icue_holds_any(&self) -> bool {
+        self.icue
+            .read()
+            .as_ref()
+            .is_some_and(|i| !i.held_kinds().is_empty())
+    }
+
     fn icue_changed(&self) -> bool {
         self.icue.read().as_ref().is_some_and(|icue| {
             icue.generation()
@@ -442,6 +454,9 @@ impl OpenRgb {
             .partition(|d| corsair(d) && held.contains(d.kind));
         covered.sort_by(|a, b| a.location.cmp(&b.location));
         let mut ids = BTreeMap::new();
+        let mut pairs = self.icue_pairs.write();
+        // places already paired aren't offered to another iCUE device
+        covered.retain(|c| !pairs.values().any(|p| p.1 == c.location));
         let mut taken = vec![false; covered.len()];
         for device in &mut icue {
             let id = device
@@ -449,16 +464,26 @@ impl OpenRgb {
                 .strip_prefix("iCUE: ")
                 .unwrap_or_default()
                 .to_string();
-            ids.insert(device.index, id);
-            if let Some(at) =
-                (0..covered.len()).find(|&i| !taken[i] && covered[i].kind == device.kind)
-            {
-                taken[at] = true;
-                device.name.clone_from(&covered[at].name);
-                device.location.clone_from(&covered[at].location);
-                device.serial.clone_from(&covered[at].serial);
+            ids.insert(device.index, id.clone());
+            if !pairs.contains_key(&id) {
+                if let Some(at) =
+                    (0..covered.len()).find(|&i| !taken[i] && covered[i].kind == device.kind)
+                {
+                    taken[at] = true;
+                    let c = &covered[at];
+                    pairs.insert(
+                        id.clone(),
+                        (c.name.clone(), c.location.clone(), c.serial.clone()),
+                    );
+                }
+            }
+            if let Some((name, location, serial)) = pairs.get(&id) {
+                device.name.clone_from(name);
+                device.location.clone_from(location);
+                device.serial.clone_from(serial);
             }
         }
+        drop(pairs);
         *devices = kept;
         devices.extend(icue);
         *self.icue_ids.write() = ids;

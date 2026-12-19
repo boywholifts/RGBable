@@ -1081,6 +1081,7 @@ pub fn set_sequence(
     entries: &[SequenceEntry],
     chain_speed: Option<u8>,
 ) -> Result<()> {
+    let speed_before = engine.config().chain_speed;
     let changed: Vec<String> = engine.update_config(|c| {
         if let Some(speed) = chain_speed {
             c.chain_speed = Some(speed.clamp(1, 5));
@@ -1101,14 +1102,20 @@ pub fn set_sequence(
             })
             .collect()
     });
-    // Saving starts every effect over, so a flow begins at the first device; the start waits
+    // Every start time counts from one shared clock, so only the devices whose timing
+    // changed need their lighting again. A new chain speed changes every device in the
+    // chain: then every effect starts over, so a flow begins at the first device, after
     // about as long as sending each wireless device its loop takes.
-    let wireless = entries
-        .iter()
-        .filter(|e| !e.id.starts_with(OPENRGB_PREFIX))
-        .count() as i64;
-    crate::render::restart_clock(500 + 500 * wireless);
-    engine.relight_all();
+    if chain_speed.is_some_and(|speed| Some(speed.clamp(1, 5)) != speed_before) {
+        let wireless = entries
+            .iter()
+            .filter(|e| !e.id.starts_with(OPENRGB_PREFIX))
+            .count() as i64;
+        crate::render::restart_clock(500 + 500 * wireless);
+        engine.relight_all();
+        let all: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        return relight_all(engine, openrgb, &all);
+    }
     relight_all(engine, openrgb, &changed)
 }
 

@@ -2615,7 +2615,11 @@ fn watch_openrgb_devices(engine: &Arc<Engine>, openrgb: &Arc<OpenRgb>) {
     loop {
         if rescans_at.last().is_some_and(|at| started.elapsed() >= *at) {
             rescans_at.pop();
-            let missing = missing_openrgb_devices(&engine.config(), &openrgb.device_names());
+            let mut missing = missing_openrgb_devices(&engine.config(), &openrgb.device_names());
+            // iCUE drives Corsair devices it holds, so OpenRGB not seeing them is expected
+            if openrgb.icue_holds_any() {
+                missing.retain(|name| !name.to_lowercase().contains("corsair"));
+            }
             if openrgb.is_connected() && !missing.is_empty() {
                 tracing::info!(
                     "OpenRGB hasn't found {} yet; asking it to look again",
