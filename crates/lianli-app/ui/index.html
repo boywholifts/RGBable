@@ -78,15 +78,29 @@
     </section>
 
     <!-- Effects library -->
-    <section class="page" id="page-sequence">
+    <section class="page" id="page-devices" data-tab="settings">
       <header class="page-head">
         <div>
-          <button class="btn mini ghost back-link" id="seq-back">← Lighting</button>
-          <h1>Timing</h1>
-          <p class="muted">How effects play across your devices: together or at their own start times, or flowing through them as one chain. Drag rows to set the order.</p>
+          <h1>Devices</h1>
+          <div class="seg dev-tabs" id="dev-tabs">
+            <button data-tab="settings" class="on">Settings</button>
+            <button data-tab="timing">Timing</button>
+          </div>
+          <p class="muted settings-tab">Each device's own settings. Drag a device into another group; effects are set on the Lighting page.</p>
+          <p class="muted timing-tab">How effects play across your devices: together or at their own start times, or flowing through them as one chain. Drag rows to set the order.</p>
         </div>
-        <button class="btn" id="seq-defaults" title="Every device back to no delay, normal speed and direction, on each fan, and in the chain">Reset to defaults</button>
+        <div class="row">
+          <button class="btn ghost settings-tab" id="dev-show-hidden" hidden></button>
+          <button class="btn settings-tab" id="dev-group-new">New group</button>
+          <button class="btn settings-tab" id="setup-again">Set up devices…</button>
+          <button class="btn timing-tab" id="seq-defaults" title="Every device back to no delay, normal speed and direction, on each fan, and in the chain">Reset to defaults</button>
+        </div>
       </header>
+      <div class="dev-layout settings-tab">
+        <div id="device-list"><div class="empty">Waiting for devices…</div></div>
+        <aside class="card dev-detail" id="dev-detail"></aside>
+      </div>
+      <div class="timing-tab" id="page-sequence">
       <div class="card seq-bar">
         <div class="seg" id="seq-mode" title="How the devices are timed against each other">
           <button data-mode="delays">Start times</button>
@@ -112,23 +126,6 @@
       </div>
       <p class="muted small seq-hint" id="seq-mode-hint"></p>
       <div class="seq-list" id="seq-list"><div class="empty">Loading…</div></div>
-    </section>
-
-    <section class="page" id="page-devices">
-      <header class="page-head">
-        <div>
-          <h1>Devices</h1>
-          <p class="muted">Each device's own settings. Drag a device into another group; effects are set on the Lighting page.</p>
-        </div>
-        <div class="row">
-          <button class="btn ghost" id="dev-show-hidden" hidden></button>
-          <button class="btn" id="dev-group-new">New group</button>
-          <button class="btn" id="setup-again">Set up devices…</button>
-        </div>
-      </header>
-      <div class="dev-layout">
-        <div id="device-list"><div class="empty">Waiting for devices…</div></div>
-        <aside class="card dev-detail" id="dev-detail"></aside>
       </div>
     </section>
     <section class="page" id="page-effects">

@@ -20,6 +20,7 @@ function openDeviceSettings(id) {
   devicesFocus = id;
   devPanel = id;
   devSel.clear();
+  setDevicesTab("settings");
   showPage("devices");
   devRerender();
 }

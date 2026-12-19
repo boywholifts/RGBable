@@ -829,3 +829,8 @@ button, select, input, textarea { font-family: inherit; }
 .startup-save .row { margin-top: 0; }
 .startup-save p.muted.small { margin: 10px 0 0; }
 .startup-save p.muted.small:empty { display: none; }
+
+/* Devices page: Settings and Timing tabs */
+.dev-tabs { margin: 8px 0 10px; }
+#page-devices[data-tab="settings"] .timing-tab,
+#page-devices[data-tab="timing"] .settings-tab { display: none !important; }

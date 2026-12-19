@@ -80,9 +80,20 @@ function el(tag, attrs = {}, children = []) {
 // ---------------------------------------------------------------- navigation
 
 /// Pages reached from another page rather than the sidebar, and the sidebar entry they belong to.
-const PAGE_PARENT = { sequence: "lighting" };
+const PAGE_PARENT = {};
+
+/// The Devices page's tab: its settings, or the timing of effects across the devices.
+function setDevicesTab(tab) {
+  $("#page-devices").dataset.tab = tab;
+  document.querySelectorAll("#dev-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+}
 
 function showPage(page) {
+  // Timing is a tab of the Devices page
+  if (page === "sequence") {
+    setDevicesTab("timing");
+    page = "devices";
+  }
   const lit = PAGE_PARENT[page] || page;
   document.querySelectorAll(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === lit));
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));

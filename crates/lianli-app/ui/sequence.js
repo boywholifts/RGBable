@@ -395,7 +395,47 @@ $("#seq-save").addEventListener("click", async () => {
   if (last) renderSequence(last, true);
 });
 
-$("#seq-back").addEventListener("click", () => showPage("lighting"));
+document.querySelectorAll("#dev-tabs button").forEach((b) =>
+  b.addEventListener("click", () => {
+    if (b.dataset.tab === $("#page-devices").dataset.tab) return;
+    leaveTiming(() => setDevicesTab(b.dataset.tab));
+  }));
+
+/// Runs `go` once unsaved timing is saved or discarded, asking which first.
+function leaveTiming(go) {
+  const onTiming = $("#page-devices").classList.contains("active") && $("#page-devices").dataset.tab === "timing";
+  if (!onTiming || !seq.dirty) return go();
+  openDialog(
+    "Save the timing?",
+    el("p", { class: "muted small" }, "You changed the order or start times, but they aren't saved yet."),
+    [
+      el("button", { class: "btn", onclick: () => {
+        closeDialog();
+        if (last) renderSequence(last, true);
+        go();
+      } }, "Discard"),
+      el("button", { class: "btn primary", onclick: async () => {
+        closeDialog();
+        await saveSequence();
+        go();
+      } }, "Save"),
+    ],
+  );
+}
+
+// leaving the Devices page from the sidebar with unsaved timing asks first
+document.addEventListener(
+  "click",
+  (e) => {
+    const nav = e.target.closest(".nav");
+    if (!nav || nav.dataset.page === "devices" || !seq.dirty) return;
+    if (!($("#page-devices").classList.contains("active") && $("#page-devices").dataset.tab === "timing")) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    leaveTiming(() => showPage(nav.dataset.page));
+  },
+  true,
+);
 
 $("#seq-chain-speed").replaceChildren(...SPEEDS.map(([value, label]) => el("option", { value: String(value) }, label)));
 $("#seq-chain-speed").addEventListener("change", (e) => {
