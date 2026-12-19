@@ -8,6 +8,7 @@ mod effects;
 mod engine;
 mod fan_screens;
 mod fans;
+mod icue;
 mod lconnect_theme;
 mod lighting_profiles;
 mod lights;
@@ -2223,6 +2224,9 @@ fn main() {
     }
 
     let openrgb = Arc::new(OpenRgb::new());
+    let icue = Arc::new(icue::Icue::new());
+    icue.start(&data_dir());
+    openrgb.attach_icue(icue);
     openrgb.start_animator();
     connect_openrgb_in_background(engine.clone(), openrgb.clone(), true);
     // a monitor left on by a crash: nothing copies it to the screen unless that's the mode

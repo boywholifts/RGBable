@@ -415,6 +415,11 @@ function renderLights(o) {
     ...(orgb.connected ? [] : [el("a", { href: "#", onclick: (e) => { e.preventDefault(); reconnect(); } }, "Connect")])
   );
   $("#orgb-status2").textContent = orgb.status;
+  if (orgb.icue) {
+    $("#os-icue").textContent = orgb.icue;
+    const icueDot = orgb.icue.startsWith("Connected") ? "ok" : /isn't installed|Only on/.test(orgb.icue) ? "" : "warn";
+    $("#os-icue-dot").className = "dot" + (icueDot ? " " + icueDot : "");
+  }
   const noRam = orgb.connected && !o.lights.some((l) => l.source === "openrgb" && l.kind === "ram");
   $("#ram-hint").hidden = !noRam || o.manage_openrgb;
 

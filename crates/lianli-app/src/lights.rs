@@ -576,7 +576,61 @@ pub fn resize_zone(
 }
 
 /// After (re)connecting: restore zone sizes the user set, then everyone's saved lighting.
+/// When iCUE takes over Corsair devices OpenRGB drove, their names, lighting and places in
+/// groups and profiles move to iCUE's entries, paired in order within each kind.
+fn carry_over_to_icue(engine: &Engine, openrgb: &OpenRgb) {
+    let mut covered = openrgb.covered_by_icue();
+    if covered.is_empty() {
+        return;
+    }
+    covered.sort_by(|a, b| a.location.cmp(&b.location));
+    let icue: Vec<OrgbDevice> = openrgb
+        .view()
+        .devices
+        .into_iter()
+        .filter(|d| d.index >= crate::openrgb::ICUE_BASE)
+        .collect();
+    let mut moves = Vec::new();
+    for kind in icue
+        .iter()
+        .map(|d| d.kind)
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let old = covered.iter().filter(|d| d.kind == kind);
+        let new = icue.iter().filter(|d| d.kind == kind);
+        moves.extend(old.zip(new).map(|(o, n)| (openrgb_id(o), openrgb_id(n))));
+    }
+    engine.update_config(|c| {
+        for (old, new) in moves {
+            if c.devices.contains_key(&new) {
+                continue;
+            }
+            let Some(device) = c.devices.remove(&old) else {
+                continue;
+            };
+            info!("{old} is driven through iCUE now, as {new}");
+            c.devices.insert(new.clone(), device);
+            let rename = |id: &mut String| {
+                if *id == old {
+                    id.clone_from(&new);
+                }
+            };
+            c.sequence_order.iter_mut().for_each(rename);
+            for group in &mut c.groups {
+                group.members.iter_mut().for_each(rename);
+            }
+            for profile in &mut c.lighting_profiles {
+                if let Some(saved) = profile.devices.remove(&old) {
+                    profile.devices.insert(new.clone(), saved);
+                }
+            }
+            c.power_on_stored.remove(&old);
+        }
+    });
+}
+
 pub fn after_openrgb_connect(engine: &Engine, openrgb: &OpenRgb) {
+    carry_over_to_icue(engine, openrgb);
     size_empty_headers(engine, openrgb);
     remember_zone_sizes(engine, openrgb);
     let config = engine.config();

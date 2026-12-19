@@ -208,6 +208,8 @@ pub struct OrgbView {
     pub port: Option<u16>,
     pub status: String,
     pub devices: Vec<OrgbDevice>,
+    /// How the link to iCUE is going, for Corsair devices.
+    pub icue: String,
 }
 
 pub struct OpenRgb {
@@ -222,7 +224,16 @@ pub struct OpenRgb {
     animations: Mutex<Animations>,
     /// Keyboards left alone while Vial has them: nothing is written to them.
     keyboards_held: std::sync::atomic::AtomicBool,
+    /// Corsair devices driven through iCUE, listed among OpenRGB's devices.
+    icue: RwLock<Option<std::sync::Arc<crate::icue::Icue>>>,
+    /// iCUE's device list as last merged in.
+    icue_generation: std::sync::atomic::AtomicU32,
+    /// OpenRGB's devices left out because iCUE drives them.
+    covered: RwLock<Vec<OrgbDevice>>,
 }
+
+/// Controller indexes from here on are iCUE devices, not OpenRGB's.
+pub const ICUE_BASE: u32 = 0x4000_0000;
 
 /// Effects OpenRGB devices play, keyed by controller index. `generation` changes whenever
 /// the set changes, so the animator puts each device back into direct mode.
@@ -357,7 +368,76 @@ impl OpenRgb {
             listed_ids: RwLock::new(Vec::new()),
             animations: Mutex::new(Animations::default()),
             keyboards_held: std::sync::atomic::AtomicBool::new(false),
+            icue: RwLock::new(None),
+            icue_generation: std::sync::atomic::AtomicU32::new(u32::MAX),
+            covered: RwLock::new(Vec::new()),
         }
+    }
+
+    pub fn attach_icue(&self, icue: std::sync::Arc<crate::icue::Icue>) {
+        *self.icue.write() = Some(icue);
+    }
+
+    /// iCUE's devices as OpenRGB-style devices.
+    fn icue_devices(&self) -> Vec<OrgbDevice> {
+        let Some(icue) = self.icue.read().clone() else {
+            return Vec::new();
+        };
+        self.icue_generation
+            .store(icue.generation(), std::sync::atomic::Ordering::Release);
+        icue.devices()
+            .into_iter()
+            .enumerate()
+            .map(|(i, d)| OrgbDevice {
+                index: ICUE_BASE + i as u32,
+                name: d.model.clone(),
+                vendor: "Corsair".into(),
+                kind: d.kind,
+                serial: d.serial.clone(),
+                location: format!("iCUE: {}", d.id),
+                leds: d.leds.len(),
+                zones: vec![Zone {
+                    name: d.model,
+                    leds: d.leds.len(),
+                    min: d.leds.len(),
+                    max: d.leds.len(),
+                }],
+                modes: vec!["Direct".into()],
+                mode_settings: Vec::new(),
+                active_mode: "Direct".into(),
+                first_color: None,
+                keys: None,
+            })
+            .collect()
+    }
+
+    /// The OpenRGB devices iCUE drives instead.
+    pub fn covered_by_icue(&self) -> Vec<OrgbDevice> {
+        self.covered.read().clone()
+    }
+
+    fn icue_changed(&self) -> bool {
+        self.icue.read().as_ref().is_some_and(|icue| {
+            icue.generation()
+                != self
+                    .icue_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
+    /// Takes OpenRGB's Corsair devices of a kind iCUE offers out of `devices` (iCUE drives
+    /// them, and two programs writing to them fight), and adds iCUE's.
+    fn merge_icue(&self, devices: &mut Vec<OrgbDevice>) {
+        let icue = self.icue_devices();
+        let corsair = |d: &OrgbDevice| {
+            d.vendor.to_lowercase().contains("corsair") || d.name.to_lowercase().contains("corsair")
+        };
+        let (covered, kept): (Vec<_>, Vec<_>) = std::mem::take(devices)
+            .into_iter()
+            .partition(|d| corsair(d) && icue.iter().any(|i| i.kind == d.kind));
+        *devices = kept;
+        devices.extend(icue);
+        *self.covered.write() = covered;
     }
 
     /// Stops or resumes writing to keyboards (while Vial edits one, RGBable's frames would
@@ -390,6 +470,12 @@ impl OpenRgb {
             port: *self.port.read(),
             status: self.status.read().clone(),
             devices: self.devices.read().clone(),
+            icue: self
+                .icue
+                .read()
+                .as_ref()
+                .map(|i| i.status())
+                .unwrap_or_default(),
         }
     }
 
@@ -404,10 +490,11 @@ impl OpenRgb {
             match Self::open(port) {
                 Ok((mut stream, version)) => match list_devices(&mut stream, version) {
                     Ok((ids, devices)) if !devices.is_empty() => {
-                        let devices: Vec<OrgbDevice> = devices
+                        let mut devices: Vec<OrgbDevice> = devices
                             .into_iter()
                             .filter(|d| !driven_natively(&d.location))
                             .collect();
+                        self.merge_icue(&mut devices);
                         info!(
                             "OpenRGB on port {port}: {} device(s), protocol {version}",
                             devices.len()
@@ -503,7 +590,7 @@ impl OpenRgb {
     }
 
     pub fn device_list_changed(&self) -> Result<bool> {
-        if self.stale.load(std::sync::atomic::Ordering::Acquire) {
+        if self.stale.load(std::sync::atomic::Ordering::Acquire) || self.icue_changed() {
             anyhow::ensure!(self.is_connected(), "not connected to OpenRGB");
             return Ok(true);
         }
@@ -520,6 +607,15 @@ impl OpenRgb {
 
     /// Re-read one controller from the server (to verify what it applied).
     pub fn refresh(&self, index: u32) -> Result<OrgbDevice> {
+        if index >= ICUE_BASE {
+            return self
+                .devices
+                .read()
+                .iter()
+                .find(|d| d.index == index)
+                .cloned()
+                .context("iCUE no longer offers this device");
+        }
         let mut guard = self.stream.lock();
         let Some((stream, version)) = guard.as_mut() else {
             bail!("OpenRGB is not connected")
@@ -554,6 +650,17 @@ impl OpenRgb {
     pub fn set_leds(&self, index: u32, colors: &[[u8; 3]], custom_mode: bool) -> Result<()> {
         if self.is_held(index) {
             return Ok(());
+        }
+        if index >= ICUE_BASE {
+            let id = self
+                .devices
+                .read()
+                .iter()
+                .find(|d| d.index == index)
+                .and_then(|d| d.location.strip_prefix("iCUE: ").map(str::to_string))
+                .context("iCUE no longer offers this device")?;
+            let icue = self.icue.read().clone().context("iCUE isn't attached")?;
+            return icue.set_leds(&id, colors);
         }
         let leds = colors.len();
         let mut guard = self.stream.lock();
@@ -732,7 +839,8 @@ impl OpenRgb {
                 let mut last_reassert = Instant::now();
                 loop {
                     let tick = Instant::now();
-                    let connected = openrgb.stream.lock().is_some();
+                    let connected = openrgb.stream.lock().is_some()
+                        || openrgb.devices.read().iter().any(|d| d.index >= ICUE_BASE);
                     let animations = openrgb.animations.lock();
                     if !connected || animations.effects.is_empty() {
                         drop(animations);
