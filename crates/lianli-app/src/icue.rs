@@ -27,8 +27,10 @@ const SDK_DLL_IN_ZIP: &str = "iCUESDK/redist/x64/iCUESDK.x64_2019.dll";
 /// A Corsair device iCUE offers for control.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IcueDevice {
-    /// iCUE's id for it.
+    /// RGBable's id for it: iCUE's, with `#n` added for one stick of a RAM kit.
     pub id: String,
+    /// iCUE's id for the device it belongs to.
+    pub sdk_id: String,
     pub model: String,
     pub serial: String,
     /// The kind of device, as OpenRGB names them ("ram", "keyboard", …).
@@ -47,6 +49,10 @@ pub struct Icue {
     sdk: Mutex<Option<sdk::Sdk>>,
     /// Bumped whenever the device list changes, for the OpenRGB side to merge it in.
     generation: AtomicU32,
+    /// The kinds of device iCUE has offered since it connected. They stay iCUE's while it's
+    /// connected, even when it stops offering them (in Device Memory Mode it writes their
+    /// stored lighting itself), so OpenRGB doesn't drive them meanwhile.
+    held_kinds: RwLock<std::collections::BTreeSet<&'static str>>,
 }
 
 impl Icue {
@@ -56,7 +62,12 @@ impl Icue {
             status: RwLock::new("Not started".into()),
             sdk: Mutex::new(None),
             generation: AtomicU32::new(0),
+            held_kinds: RwLock::new(Default::default()),
         }
+    }
+
+    pub fn held_kinds(&self) -> std::collections::BTreeSet<&'static str> {
+        self.held_kinds.read().clone()
     }
 
     pub fn devices(&self) -> Vec<IcueDevice> {
@@ -80,9 +91,26 @@ impl Icue {
         }
     }
 
-    fn set_devices(&self, devices: Vec<IcueDevice>) {
+    fn set_devices(&self, devices: Vec<IcueDevice>, connected: bool) {
+        {
+            let mut held = self.held_kinds.write();
+            if connected {
+                held.extend(devices.iter().map(|d| d.kind));
+            } else {
+                held.clear();
+            }
+        }
         let mut current = self.devices.write();
         if *current != devices {
+            for d in &devices {
+                info!(
+                    "iCUE offers {} ({}, {} LEDs) as {}",
+                    d.model,
+                    d.kind,
+                    d.leds.len(),
+                    d.id
+                );
+            }
             *current = devices;
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -95,11 +123,11 @@ impl Icue {
             .read()
             .iter()
             .find(|d| d.id == id)
-            .map(|d| d.leds.clone())
+            .map(|d| (d.sdk_id.clone(), d.leds.clone()))
             .context("iCUE no longer offers this device")?;
         let guard = self.sdk.lock();
         let sdk = guard.as_ref().context("iCUE isn't connected")?;
-        sdk.set_leds(id, &leds, colors)
+        sdk.set_leds(&leds.0, &leds.1, colors)
     }
 
     /// Fetches the SDK if needed, connects to iCUE and keeps the device list current;
@@ -153,8 +181,11 @@ impl Icue {
                     Some(Ok(devices)) => {
                         if !was_connected || devices != self.devices() {
                             if let Some(sdk) = self.sdk.lock().as_ref() {
-                                for device in &devices {
-                                    if let Err(e) = sdk.take_control(&device.id) {
+                                let mut taken = std::collections::BTreeSet::new();
+                                for device in
+                                    devices.iter().filter(|d| taken.insert(d.sdk_id.clone()))
+                                {
+                                    if let Err(e) = sdk.take_control(&device.sdk_id) {
                                         warn!("iCUE: taking control of {}: {e:#}", device.model);
                                     }
                                 }
@@ -166,13 +197,13 @@ impl Icue {
                         } else {
                             format!("Connected: {}", names.join(", "))
                         });
-                        self.set_devices(devices);
+                        self.set_devices(devices, true);
                     }
                     Some(Err(e)) => warn!("iCUE: listing devices: {e:#}"),
                     None => {}
                 }
             } else {
-                self.set_devices(Vec::new());
+                self.set_devices(Vec::new(), false);
                 self.set_status(match state {
                     2 => "Connecting to iCUE…",
                     3 => "iCUE isn't answering (is it running?)",
@@ -255,6 +286,35 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn sha256_file(path: &Path) -> Result<String> {
     Ok(sha256(&std::fs::read(path)?))
+}
+
+/// A RAM kit's LEDs split into its sticks: they sit side by side, each stick's LEDs at
+/// one horizontal position (`cx`, in mm), a slot's width from the next stick's.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn sticks(leds: &[(u32, f64)]) -> Vec<Vec<u32>> {
+    const SAME_STICK_MM: f64 = 3.0;
+    let mut sorted = leds.to_vec();
+    sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut sticks: Vec<(f64, Vec<(u32, f64)>)> = Vec::new();
+    for led in sorted {
+        match sticks.last_mut() {
+            Some((x, stick)) if led.1 - *x <= SAME_STICK_MM => {
+                *x = led.1;
+                stick.push(led);
+            }
+            _ => sticks.push((led.1, vec![led])),
+        }
+    }
+    // in each stick, its LEDs in the order iCUE gave them
+    sticks
+        .into_iter()
+        .map(|(_, stick)| {
+            leds.iter()
+                .filter(|l| stick.iter().any(|s| s.0 == l.0))
+                .map(|l| l.0)
+                .collect()
+        })
+        .collect()
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -507,13 +567,31 @@ mod sdk {
                     continue;
                 }
                 positions.truncate(leds.max(0) as usize);
-                devices.push(IcueDevice {
-                    id: text(&info.id),
-                    model: text(&info.model),
-                    serial: text(&info.serial),
-                    kind: kind_of(info.device_type),
-                    leds: positions.iter().map(|p| p.id).collect(),
-                });
+                let sdk_id = text(&info.id);
+                let kind = kind_of(info.device_type);
+                let points: Vec<(u32, f64)> = positions.iter().map(|p| (p.id, p.cx)).collect();
+                // iCUE shows a RAM kit as one device; each stick gets its own entry, as in
+                // OpenRGB, so they can be lit and named separately
+                let parts = if kind == "ram" {
+                    super::sticks(&points)
+                } else {
+                    vec![points.iter().map(|p| p.0).collect()]
+                };
+                let split = parts.len() > 1;
+                for (n, leds) in parts.into_iter().enumerate() {
+                    devices.push(IcueDevice {
+                        id: if split {
+                            format!("{sdk_id}#{}", n + 1)
+                        } else {
+                            sdk_id.clone()
+                        },
+                        sdk_id: sdk_id.clone(),
+                        model: text(&info.model),
+                        serial: text(&info.serial),
+                        kind,
+                        leds,
+                    });
+                }
             }
             Ok(devices)
         }
@@ -585,6 +663,19 @@ mod tests {
         assert_eq!(kind_of(0x0080), "ram");
         assert_eq!(kind_of(0x0001), "keyboard");
         assert_eq!(kind_of(0x4000), "light");
+    }
+
+    #[test]
+    fn a_ram_kit_splits_into_its_sticks_by_position() {
+        let leds: Vec<(u32, f64)> = (0..24)
+            .map(|i| (i, if i < 12 { 30.0 } else { 45.5 } + (i % 2) as f64 * 0.4))
+            .collect();
+        let sticks = sticks(&leds);
+        assert_eq!(sticks.len(), 2);
+        assert_eq!(sticks[0], (0..12).collect::<Vec<_>>());
+        assert_eq!(sticks[1], (12..24).collect::<Vec<_>>());
+        // one stick stays one device
+        assert_eq!(super::sticks(&leds[..12]).len(), 1);
     }
 
     #[test]

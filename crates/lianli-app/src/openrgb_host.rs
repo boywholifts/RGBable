@@ -371,7 +371,6 @@ pub fn competing_rgb_apps() -> Vec<&'static str> {
             "ASUS Lighting Service (Armoury Crate)",
         ),
         ("MSI Center.exe", "MSI Center"),
-        ("iCUE.exe", "iCUE"),
     ]
     .into_iter()
     .filter(|(exe, _)| process_running(exe))

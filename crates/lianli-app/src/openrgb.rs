@@ -228,8 +228,8 @@ pub struct OpenRgb {
     icue: RwLock<Option<std::sync::Arc<crate::icue::Icue>>>,
     /// iCUE's device list as last merged in.
     icue_generation: std::sync::atomic::AtomicU32,
-    /// OpenRGB's devices left out because iCUE drives them.
-    covered: RwLock<Vec<OrgbDevice>>,
+    /// iCUE's id for each listed iCUE device, by controller index.
+    icue_ids: RwLock<BTreeMap<u32, String>>,
 }
 
 /// Controller indexes from here on are iCUE devices, not OpenRGB's.
@@ -370,7 +370,7 @@ impl OpenRgb {
             keyboards_held: std::sync::atomic::AtomicBool::new(false),
             icue: RwLock::new(None),
             icue_generation: std::sync::atomic::AtomicU32::new(u32::MAX),
-            covered: RwLock::new(Vec::new()),
+            icue_ids: RwLock::new(BTreeMap::new()),
         }
     }
 
@@ -411,11 +411,6 @@ impl OpenRgb {
             .collect()
     }
 
-    /// The OpenRGB devices iCUE drives instead.
-    pub fn covered_by_icue(&self) -> Vec<OrgbDevice> {
-        self.covered.read().clone()
-    }
-
     fn icue_changed(&self) -> bool {
         self.icue.read().as_ref().is_some_and(|icue| {
             icue.generation()
@@ -427,17 +422,44 @@ impl OpenRgb {
 
     /// Takes OpenRGB's Corsair devices of a kind iCUE offers out of `devices` (iCUE drives
     /// them, and two programs writing to them fight), and adds iCUE's.
+    /// Each iCUE device takes the name and place of the OpenRGB device it stands in for
+    /// (paired in order within a kind), so its settings are the same whichever drives it.
     fn merge_icue(&self, devices: &mut Vec<OrgbDevice>) {
-        let icue = self.icue_devices();
+        let mut icue = self.icue_devices();
+        let held = self
+            .icue
+            .read()
+            .as_ref()
+            .map(|i| i.held_kinds())
+            .unwrap_or_default();
         let corsair = |d: &OrgbDevice| {
             d.vendor.to_lowercase().contains("corsair") || d.name.to_lowercase().contains("corsair")
         };
-        let (covered, kept): (Vec<_>, Vec<_>) = std::mem::take(devices)
+        let (mut covered, kept): (Vec<_>, Vec<_>) = std::mem::take(devices)
             .into_iter()
-            .partition(|d| corsair(d) && icue.iter().any(|i| i.kind == d.kind));
+            .partition(|d| corsair(d) && held.contains(d.kind));
+        covered.sort_by(|a, b| a.location.cmp(&b.location));
+        let mut ids = BTreeMap::new();
+        let mut taken = vec![false; covered.len()];
+        for device in &mut icue {
+            let id = device
+                .location
+                .strip_prefix("iCUE: ")
+                .unwrap_or_default()
+                .to_string();
+            ids.insert(device.index, id);
+            if let Some(at) =
+                (0..covered.len()).find(|&i| !taken[i] && covered[i].kind == device.kind)
+            {
+                taken[at] = true;
+                device.name.clone_from(&covered[at].name);
+                device.location.clone_from(&covered[at].location);
+                device.serial.clone_from(&covered[at].serial);
+            }
+        }
         *devices = kept;
         devices.extend(icue);
-        *self.covered.write() = covered;
+        *self.icue_ids.write() = ids;
     }
 
     /// Stops or resumes writing to keyboards (while Vial edits one, RGBable's frames would
@@ -653,11 +675,10 @@ impl OpenRgb {
         }
         if index >= ICUE_BASE {
             let id = self
-                .devices
+                .icue_ids
                 .read()
-                .iter()
-                .find(|d| d.index == index)
-                .and_then(|d| d.location.strip_prefix("iCUE: ").map(str::to_string))
+                .get(&index)
+                .cloned()
                 .context("iCUE no longer offers this device")?;
             let icue = self.icue.read().clone().context("iCUE isn't attached")?;
             return icue.set_leds(&id, colors);
