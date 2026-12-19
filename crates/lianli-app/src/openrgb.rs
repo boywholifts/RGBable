@@ -355,6 +355,8 @@ struct Animations {
 }
 
 const ANIMATION_FRAME: Duration = Duration::from_millis(50);
+/// iCUE takes colors locally and cheaply, so its devices get about 60 frames a second.
+const ICUE_FRAME: Duration = Duration::from_millis(16);
 
 impl OpenRgb {
     pub fn new() -> Self {
@@ -858,6 +860,7 @@ impl OpenRgb {
                 let mut generation = u64::MAX;
                 let mut in_direct_mode = BTreeSet::new();
                 let mut last_reassert = Instant::now();
+                let mut openrgb_sent = Instant::now() - ANIMATION_FRAME;
                 loop {
                     let tick = Instant::now();
                     let connected = openrgb.stream.lock().is_some()
@@ -881,7 +884,14 @@ impl OpenRgb {
                         in_direct_mode.clear();
                     }
                     let elapsed = crate::render::clock_ms();
+                    let openrgb_due = openrgb_sent.elapsed() >= ANIMATION_FRAME;
+                    if openrgb_due {
+                        openrgb_sent = Instant::now();
+                    }
                     for (&index, parts) in &animations.effects {
+                        if index < ICUE_BASE && !openrgb_due {
+                            continue;
+                        }
                         let first = in_direct_mode.insert(index);
                         if openrgb
                             .set_leds(index, &compose(parts, elapsed), first)
@@ -890,8 +900,13 @@ impl OpenRgb {
                             in_direct_mode.remove(&index);
                         }
                     }
+                    let frame = if animations.effects.keys().any(|&i| i >= ICUE_BASE) {
+                        ICUE_FRAME
+                    } else {
+                        ANIMATION_FRAME
+                    };
                     drop(animations);
-                    std::thread::sleep(ANIMATION_FRAME.saturating_sub(tick.elapsed()));
+                    std::thread::sleep(frame.saturating_sub(tick.elapsed()));
                 }
             })
             .expect("spawn OpenRGB effects thread");
