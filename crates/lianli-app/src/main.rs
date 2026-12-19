@@ -2547,6 +2547,25 @@ fn watch_vial(engine: Arc<Engine>, openrgb: Arc<OpenRgb>) {
 /// reconnected every few seconds, starting the managed OpenRGB again if it isn't running.
 /// Runs for the life of the app.
 /// OpenRGB devices RGBable has settings for that OpenRGB doesn't list now.
+/// A game controller, judged by its OpenRGB name: switched off or unplugged most of the
+/// time, which is no reason to make OpenRGB look for devices again.
+fn is_game_controller(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        "dualsense",
+        "dualshock",
+        "xbox",
+        "pro controller",
+        "8bitdo",
+        "gamepad",
+        "joy-con",
+        "joycon",
+        "stadia",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
 fn missing_openrgb_devices(config: &engine::Config, listed: &[String]) -> Vec<String> {
     let known: std::collections::BTreeSet<&str> = config
         .devices
@@ -2555,6 +2574,8 @@ fn missing_openrgb_devices(config: &engine::Config, listed: &[String]) -> Vec<St
         // headers too), not worth it for one that's simply off, like a controller
         .filter(|(_, d)| d.effect.is_some() || d.color.is_some())
         .filter_map(|(id, _)| id.strip_prefix(lights::OPENRGB_PREFIX))
+        // game controllers come and go, and a rescan can leave OpenRGB hung for a while
+        .filter(|rest| !is_game_controller(rest))
         .map(|rest| {
             rest.split_once(lights::ZONE_MARK)
                 .map_or(rest, |(device, _)| device)
@@ -2667,5 +2688,19 @@ fn watch_openrgb_devices(engine: &Arc<Engine>, openrgb: &Arc<OpenRgb>) {
                 tracing::debug!("reconnecting to OpenRGB: {e:#}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_game_controller;
+
+    #[test]
+    fn game_controllers_are_told_apart_from_lighting_controllers() {
+        assert!(is_game_controller("Sony DualSense"));
+        assert!(is_game_controller("Xbox Wireless Controller"));
+        assert!(!is_game_controller("ASUS ROG MAXIMUS Z690 HERO"));
+        assert!(!is_game_controller("Corsair Lighting Node Core Controller"));
+        assert!(!is_game_controller("Corsair Dominator Platinum RGB DDR5"));
     }
 }
